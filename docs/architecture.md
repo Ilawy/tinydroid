@@ -15,7 +15,7 @@ This document explains the ideas and says in which files they are. [Building](bu
 | `core/src/dj/` | translator from DEX to x86-64 |
 | `core/src/a64/` | ARM64: interpreter, translator (`jit/`), system calls (`proc.rs`), functions of libc in Rust (`hle.rs`), `malloc` (`blok.rs`), JNI |
 | `core/src/hands.rs` | more processor cores for native code |
-| `core/src/fw/` | native side of the framework: `view.rs` screen, `pulse.rs` time of the frames, `input.rs`, `text.rs`, `res.rs`, `audio.rs`, `os.rs` |
+| `core/src/fw/` | native side of the framework: `view.rs` screen, `pulse.rs` time of the frames, `input.rs`, `text.rs`, `res.rs`, `audio.rs`, `os.rs`; `camera/` is the virtual camera and the native half of `CameraMetadataNative` |
 | `core/src/gfx/` | 2D drawing, fonts, picture files |
 | `core/src/gl/` | OpenGL ES: a renderer of our own, and `host.rs` for the graphics card |
 | `core/src/h264/`, `h265/`, `sound/` | decoders for video and sound |

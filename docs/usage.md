@@ -96,6 +96,8 @@ The port is open to this computer only, and it does not ask for a key. The shell
 | `--app FILE` | install an APK for this run; can be given more than once. An archive (`.xapk` and so on) is installed for good |
 | `--net`, `--offline` | allow the network (Linux, off unless given), block it (Windows, on unless given) |
 | `--share FOLDER` | a folder of the computer that apps see as `/sdcard/Computer` |
+| `--camera SPEC` | a camera for apps: `host[:N]` (this computer's camera), `image:FILE`, `video:FILE`, or `list` to see the cameras of this computer. Without it there is none |
+| `--camera-lens back`, `front` | which side of a phone the camera says it is on (default: back) |
 | `--adb [PORT]`, `--no-adb` | let `adb` connect, on port 5555 or another one; do not |
 | `--console` | a shell of the device in this terminal |
 | `--fps N` | frame rate for this run |
@@ -117,6 +119,20 @@ The port is open to this computer only, and it does not ask for a key. The shell
 | `--check [FILE]` | only on Windows: try all parts, see [below](#when-something-goes-wrong) |
 
 `tinydroid --help` lists them all. A development build has a few more, for tests.
+
+## Camera
+
+Without `--camera`, apps see the same device as before: no camera, and the camera permission is refused. With it they see one virtual camera (`0`) and are asked for the camera permission as on a phone.
+
+| `--camera ...` | what the camera sees |
+|---|---|
+| `host` or `host:N` | the camera of this computer, where `/dev/videoN` is a Video4Linux camera that gives YUYV pictures (Linux) |
+| `image:FILE` | one photo (PNG, JPEG, WebP, ...), shown as a live picture |
+| `video:FILE` | an MP4 file with H.264 or H.265, played in a loop |
+
+Camera2 apps can preview on a Surface, analyse YUV_420_888 pictures from an ImageReader, and capture JPEG photos. The camera has a fixed focus and no flash, and the sizes it offers are those of the source picture that fit a 4:3 or 16:9 shape. `--camera host` opens the camera only while an app has it open.
+
+Not yet: the old `android.hardware.Camera` API (so apps that have not moved to Camera2 do not open it), the NDK camera2 API, recording video through `MediaRecorder`, and the camera of a Windows computer. In the browser build, add `?camera=user` or `?camera=environment` to the page's address; the browser asks for the camera before the device starts.
 
 ## Language
 
@@ -235,7 +251,7 @@ To measure yourself, build Tinydroid and run `python3 tests/memori.py`, or `tool
 - One app at a time. Nothing goes on in the background: jobs and alarms run while their app is open. So does what it notifies about: a dot beside the clock says that there is something, and pulling at the status bar shows it.
 - An app has one process. A service that its manifest puts into a second one is not started; if the app binds to it, it runs in the same process.
 - Native code only for arm64-v8a.
-- No camera, microphone, location, sensors, Bluetooth or telephone.
+- No microphone, location, sensors, Bluetooth or telephone. Camera2 apps see a virtual camera only when `--camera` is given; Camera1 apps, the NDK camera and video recording are not there.
 - Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player does not open MKV and WebM.
 - Sound: AAC, MP3, Ogg Vorbis, Opus, FLAC and WAV. HE-AAC plays without its high frequencies.
 - Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games. ASTC textures need a card.

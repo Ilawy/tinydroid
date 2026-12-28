@@ -388,6 +388,16 @@ pub trait Host {
     fn net_belled(&mut self) -> bool { false }
     /// Has something happened to any of them since the last question?
     fn net_rang(&mut self) -> bool { false }
+    // camera: what the computer offers as a camera, or none
+    /// What the computer was asked to show through the camera: a photo, a video, or its own camera.
+    fn camera_input(&mut self) -> Option<crate::fw::camera::Setup> { None }
+    /// Begin taking pictures from the computer's camera number `index`. The size that it gives.
+    fn camera_open(&mut self, _index: usize) -> Result<(u32, u32), String> { Err("no camera on this computer".into()) }
+    /// The newest picture of it, RGBA, one byte for each colour, if a new one has come since last time.
+    fn camera_latest(&mut self, _out: &mut Vec<u8>) -> Option<(u32, u32, u64)> { None }
+    fn camera_close(&mut self) {}
+    /// Names of the cameras on this computer, for `--camera list`.
+    fn camera_list(&mut self) -> Vec<String> { vec![] }
 }
 
 /// A program to start: its file, its folder, arguments, environment, places in the files that have another name (two each: name, place), and archives with the folders in

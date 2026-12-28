@@ -28,10 +28,17 @@ extern "C" {
     fn js_commit(p: *const u8, n: usize);
     /// These store files are in use, all others can go.
     fn js_keep(p: *const u32, n: usize);
+    /// The camera of this page, if the user has given one: width in the high half, height in the low half; 0: none.
+    fn js_cam_info() -> i32;
+    fn js_cam_seq() -> f64;
+    /// Put the newest RGBA picture into WebAssembly memory at p; its bytes.
+    fn js_cam_read(p: *mut u8) -> i32;
+    /// 0: in front (user), 1: behind (environment).
+    fn js_cam_lens() -> i32;
 }
 fn log(p: i32, s: &str) { unsafe { js_log(p, s.as_ptr(), s.len()) } }
 
-struct H;
+struct H { cam_seen: f64 }
 /// Linear memory minus what was never touched: parts of mapped files that
 /// nobody has read, the card table of address space without a heap, and
 /// stacks and buffers as far as nobody has written to them.
@@ -47,6 +54,29 @@ impl Host for H {
     fn log(&mut self, p: i32, tag: &str, m: &str) { if p >= unsafe { LEVEL } { log(p, &format!("{tag}: {m}")); } }
     fn random(&mut self, b: &mut [u8]) { unsafe { js_random(b.as_mut_ptr(), b.len()) } }
     fn rss_kb(&self) -> (u64, u64) { let u = used() >> 10; (u, u) }
+    fn camera_input(&mut self) -> Option<tinydroid_core::fw::camera::Setup> {
+        if unsafe { js_cam_info() } == 0 { return None; }
+        Some(tinydroid_core::fw::camera::Setup { input: tinydroid_core::fw::camera::Input::Live(0), lens: unsafe { js_cam_lens() } })
+    }
+    fn camera_open(&mut self, _index: usize) -> Result<(u32, u32), String> {
+        let i = unsafe { js_cam_info() };
+        if i == 0 { return Err("the page has no camera".into()); }
+        self.cam_seen = unsafe { js_cam_seq() } - 1.0;
+        Ok(((i >> 16) as u32 & 0xffff, (i & 0xffff) as u32))
+    }
+    fn camera_latest(&mut self, out: &mut Vec<u8>) -> Option<(u32, u32, u64)> {
+        let i = unsafe { js_cam_info() };
+        if i == 0 { return None; }
+        let (w, h) = (((i >> 16) as u32 & 0xffff), (i & 0xffff) as u32);
+        let seq = unsafe { js_cam_seq() };
+        if seq <= self.cam_seen || w == 0 || h == 0 { return None; }
+        out.resize((w * h * 4) as usize, 0);
+        let n = unsafe { js_cam_read(out.as_mut_ptr()) };
+        if n != (w * h * 4) as i32 { return None; }
+        self.cam_seen = seq;
+        Some((w, h, seq as u64))
+    }
+    fn camera_close(&mut self) { self.cam_seen = unsafe { js_cam_seq() }; }
 }
 static mut LEVEL: i32 = 4;
 static mut SOUND: bool = false;
@@ -83,7 +113,7 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
         c.here(tinydroid_core::machine::languages(&shown.split(',').map(|s| s.to_string()).collect::<Vec<_>>(), counts), zone.into(), match hours { "24" => Some(true), "12" => Some(false), _ => None }, &set);
     }
     for l in apps { if let Some((p, i)) = l.rsplit_once(' ') { f.bind(p, i.parse().unwrap_or(0)); } }
-    let mut x = match Machine::new(Box::new(H), Box::new(f), &jars, &c) { Ok(x) => x, Err(e) => { log(7, &e); return 2; } };
+    let mut x = match Machine::new(Box::new(H { cam_seen: -1.0 }), Box::new(f), &jars, &c) { Ok(x) => x, Err(e) => { log(7, &e); return 2; } };
     if let Err(e) = x.open(&open) { log(7, &e); return 3; }
     M = Some(x);
     0

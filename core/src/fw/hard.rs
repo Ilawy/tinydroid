@@ -55,9 +55,13 @@ pub fn hard(vm: &Vm, o: Ref) -> Option<&'static Rc<Hard>> { let h = if o == 0 { 
 fn hb(h: i64) -> &'static Rc<Hard> { unsafe { &*(h as usize as *const Rc<Hard>) } }
 fn java(vm: &mut Vm, h: Rc<Hard>) -> NRes { let c = vm.boot("Landroid/hardware/HardwareBuffer;"); let t = vm.t(); vm.ensure_init(t, c)?; let h = crate::handle(h); mk(vm, c, "(J)V", &[h as u32, (h >> 32) as u32]) }
 
+/// A picture on its way into an ImageReader: pixels, or the bytes of a JPEG that the camera has
+/// already encoded. Java's Image.getPlanes() turns either into ByteBuffers.
+enum Burst { Bmp(Rc<Bmp>), Jpeg(Rc<Vec<u8>>) }
 /// What waits for an ImageReader. `out`: how many the app has; `weak`: the reader for its events; `seen`: when it was here last
-pub struct Line { fmt: i32, max: u32, usage: u64, out: u32, q: VecDeque<(Rc<Bmp>, i64)>, pub weak: u32, seen: u64 }
+pub struct Line { fmt: i32, max: u32, usage: u64, out: u32, q: VecDeque<(Burst, i64)>, pub weak: u32, seen: u64 }
 impl Line {
+    pub fn format(&self) -> i32 { self.fmt }
     fn room(&self) -> usize { self.max.clamp(1, 3) as usize + 1 }
     /// Whoever fills it waits for whoever empties it, as long as somebody still comes to do that.
     pub fn full(&self, now: u64) -> bool { self.q.len() >= self.room() && now < self.seen + 500_000_000 }
@@ -65,16 +69,29 @@ impl Line {
         // the threads and textures of OpenGL are not there for long
         if let Some(f) = &b.gl { f.whole(); }
         while self.q.len() >= self.room() { self.q.pop_front(); }
-        self.q.push_back((b, at));
+        self.q.push_back((Burst::Bmp(b), at));
+    }
+    /// A JPEG that somebody else made, for ImageFormat.JPEG.
+    pub fn add_jpeg(&mut self, j: Rc<Vec<u8>>, at: i64) {
+        while self.q.len() >= self.room() { self.q.pop_front(); }
+        self.q.push_back((Burst::Jpeg(j), at));
     }
 }
 /// An Image of an ImageReader
-struct Img { b: Rc<Bmp>, fmt: i32, usage: u64, copy: Vec<u8> }
+struct Img { data: Burst, fmt: i32, usage: u64, copy: Vec<u8> }
+impl Img {
+    fn bmp(&self) -> Option<&Rc<Bmp>> { if let Burst::Bmp(b) = &self.data { Some(b) } else { None } }
+    fn bytes(&self) -> Option<&Rc<Vec<u8>>> { if let Burst::Jpeg(b) = &self.data { Some(b) } else { None } }
+    fn w(&self) -> i32 { match &self.data { Burst::Bmp(b) => b.w, Burst::Jpeg(_) => 0 } }
+    fn h(&self) -> i32 { match &self.data { Burst::Bmp(b) => b.h, Burst::Jpeg(_) => 0 } }
+}
 fn img(vm: &Vm, o: Ref) -> Result<&'static mut Img, Trap> { let h = vm.get_field(o, "mNativeBuffer"); if h == 0 { return Err(Trap::New("Ljava/lang/IllegalStateException;", "Image is already released".into())); } Ok(unsafe { &mut *(h as usize as *mut Img) }) }
 fn reader(vm: &Vm, o: Ref) -> Option<&'static SurfRc> { let h = vm.get_field(o, "mNativeContext"); if h == 0 { None } else { Some(unsafe { &*(h as usize as *const SurfRc) }) } }
 /// Where the parts of a picture are: address, bytes, from line to line, from pixel to pixel
 fn planes(i: &mut Img) -> Vec<(u64, usize, usize, usize)> {
-    if let (Some(f), YUV) = (&i.b.yuv, i.fmt) {
+    if let Some(j) = i.bytes() { return vec![(j.as_ptr() as u64, j.len(), j.len(), 1)]; }
+    let Some(b) = i.bmp().cloned() else { return vec![] };
+    if let (Some(f), YUV) = (&b.yuv, i.fmt) {
         let [l, t, _, h] = f.crop;
         return (0..3).map(|k| {
             let s = (k > 0) as usize;
@@ -85,10 +102,12 @@ fn planes(i: &mut Img) -> Vec<(u64, usize, usize, usize)> {
         }).collect();
     }
     let n = match i.fmt { RGB => 3, RGB565 => 2, _ => 4 };
-    let (w, h) = (i.b.w as usize, i.b.h as usize);
-    let p = i.b.px.borrow();
-    let same = !p.is_empty() && i.b.fmt == match i.fmt { RGB565 => Fmt::Rgb565, RGB => Fmt::A8, _ => Fmt::Rgba };
-    if !same && i.copy.is_empty() { i.copy = pixels(&i.b, i.fmt); }
+    let (w, h) = (b.w as usize, b.h as usize);
+    let p = b.px.borrow();
+    let same = !p.is_empty() && b.fmt == match i.fmt { RGB565 => Fmt::Rgb565, RGB => Fmt::A8, _ => Fmt::Rgba };
+    drop(p);
+    if !same && i.copy.is_empty() { i.copy = pixels(&b, i.fmt); }
+    let p = b.px.borrow();
     vec![(if same { p.as_ptr() } else { i.copy.as_ptr() } as u64, w * h * n, w * n, n)]
 }
 
@@ -121,9 +140,11 @@ pub fn register(n: &mut Nats) {
         l.seen = vm.host.now();
         if l.out >= l.max { return Ok(2); }
         let Some((b, at)) = l.q.pop_front() else { return Ok(1) };
-        if l.fmt == YUV && b.yuv.is_none() { let m = format!("The producer output buffer format 0x{:x} doesn't match the ImageReader's configured buffer format 0x23.", if b.fmt == Fmt::Rgb565 { RGB565 } else { RGBA }); return Err(Trap::New("Ljava/lang/UnsupportedOperationException;", m)); }
+        if let Burst::Bmp(b) = &b {
+            if l.fmt == YUV && b.yuv.is_none() { let m = format!("The producer output buffer format 0x{:x} doesn't match the ImageReader's configured buffer format 0x23.", if b.fmt == Fmt::Rgb565 { RGB565 } else { RGBA }); return Err(Trap::New("Ljava/lang/UnsupportedOperationException;", m)); }
+        }
         l.out += 1;
-        let h = crate::handle(Img { b, fmt: l.fmt, usage: l.usage, copy: vec![] });
+        let h = crate::handle(Img { data: b, fmt: l.fmt, usage: l.usage, copy: vec![] });
         for (k, v) in [("mNativeBuffer", h), ("mTimestamp", at as u64), ("mTransform", 0), ("mScalingMode", 0)] { vm.set_field(a.r(1), k, v); }
         Ok(0)
     });
@@ -134,10 +155,10 @@ pub fn register(n: &mut Nats) {
     n.n("nativeDiscardFreeBuffers", |_, _| Ok(0));
 
     n.class("Landroid/media/ImageReader$SurfaceImage;");
-    n.n("nativeGetWidth", |vm, a| Ok(img(vm, a.r(0))?.b.w as u64));
-    n.n("nativeGetHeight", |vm, a| Ok(img(vm, a.r(0))?.b.h as u64));
+    n.n("nativeGetWidth", |vm, a| Ok(img(vm, a.r(0))?.w() as u64));
+    n.n("nativeGetHeight", |vm, a| Ok(img(vm, a.r(0))?.h() as u64));
     n.n("nativeGetFormat", |vm, a| Ok(img(vm, a.r(0))?.fmt as u64));
-    n.n("nativeGetHardwareBuffer", |vm, a| { let i = img(vm, a.r(0))?; let h = Hard::of(i.b.clone(), i.usage); java(vm, h) });
+    n.n("nativeGetHardwareBuffer", |vm, a| { let i = img(vm, a.r(0))?; match i.bmp() { Some(b) => { let h = Hard::of(b.clone(), i.usage); java(vm, h) }, None => Ok(0) } });
     n.n("nativeCreatePlanes", |vm, a| {
         // image, how many, format of the reader
         let i = img(vm, a.r(0))?;

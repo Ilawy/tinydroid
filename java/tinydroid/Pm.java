@@ -247,11 +247,18 @@ public abstract class Pm extends IPackageManager.Stub {
     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
-    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; if (cameraFeature(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+    /** The camera features of a phone that has the camera that this run offers, and none without one. */
+    private static boolean cameraFeature(String f) {
+        if (!Cam.available()) return false;
+        int lens = Cam.lens();
+        return f.equals("android.hardware.camera.any") || f.equals("android.hardware.camera") || lens == 0 && f.equals("android.hardware.camera.front") || lens == 1 && f.equals("android.hardware.camera.back");
+    }
     public ParceledListSlice getSystemAvailableFeatures() {
         ArrayList<FeatureInfo> l = new ArrayList<>();
         ArrayList<String> n = new ArrayList<>(Arrays.asList(FEATURES));
         if (phone()) Collections.addAll(n, PHONE);
+        for (String f : new String[] { PackageManager.FEATURE_CAMERA_ANY, PackageManager.FEATURE_CAMERA, Cam.lens() == 0 ? PackageManager.FEATURE_CAMERA_FRONT : PackageManager.FEATURE_CAMERA }) if (cameraFeature(f) && !n.contains(f)) n.add(f);
         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
         for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
         FeatureInfo gl = new FeatureInfo(); gl.reqGlEsVersion = 0x30000; l.add(gl);

@@ -152,6 +152,7 @@ These print numbers. Run them alone, and compare them with an older program on t
 | `tests/umpan.sh [scene]` | a made-up feed in Views and in Compose: work for each picture, evenness, memory |
 | `tests/video.sh [scene]` | feeds with videos: lost pictures, sound, memory |
 | `tests/gambar.sh [kind]` | a list that moves while pictures are decoded |
+| `tests/kamera.sh` | the virtual camera (`--camera`) with a photo, a looping video and none: Camera2 preview, YUV analysis and a JPEG photo |
 | `tests/ramai.sh [scene]` | the main thread beside threads that are always busy |
 | `tests/lambat.sh` | how long the main thread waits for slow files |
 | `tests/sampah.sh` | pauses of the garbage collector with 5, 15 and 30 MB of objects |

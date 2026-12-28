@@ -20,7 +20,8 @@ Nothing here has a date.
 | Services that a manifest puts into a second process are not started | `java/tinydroid/Am.java` |
 | `<queries>` in a manifest is not looked at: an app for Android 11 without `QUERY_ALL_PACKAGES` does not see the others | `sees` in `java/tinydroid/Pm.java` |
 | Debugger (JDWP) | `core/src/adb/`, `core/src/interp.rs` |
-| Camera, microphone, location, sensors | `java/tinydroid/Services.java`, `core/src/fw/bits.rs` |
+| Camera1 (`android.hardware.Camera`) and the NDK camera API; the camera of a Windows computer; recording video from the camera | `java/tinydroid/Cam.java`, `core/src/fw/camera/`, `host/src/cam.rs` |
+| Microphone, location, sensors | `java/tinydroid/Services.java`, `core/src/fw/bits.rs` |
 | A decoder for AV1 and one for VP9; now only apps that bring their own can play these | `core/src/h265/` shows how one is built in |
 | HE-AAC with its high frequencies | `core/src/sound/` |
 | MKV and WebM in `MediaPlayer`; `MediaExtractor` reads them already | `java/tinydroid/Player.java`, `Mkv.java` |

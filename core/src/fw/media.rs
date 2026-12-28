@@ -8,9 +8,10 @@ use symphonia_core::codecs::{CodecParameters, Decoder as _, DecoderOptions, CODE
 use symphonia_core::formats::Packet;
 
 // ---- MP4 ----
-struct Sample { at: u64, size: u32, late: i32, time: i64, key: bool }
-struct Track { video: bool, codec: [u8; 4], w: u32, h: u32, turn: u32, rate: u32, ch: u32, config: Vec<u8>, s: Vec<Sample> }
-struct Movie { tracks: Vec<Track>, us: i64 }
+#[derive(Clone, Copy)]
+pub(crate) struct Sample { pub(crate) at: u64, pub(crate) size: u32, pub(crate) late: i32, pub(crate) time: i64, pub(crate) key: bool }
+pub(crate) struct Track { pub(crate) video: bool, pub(crate) codec: [u8; 4], pub(crate) w: u32, pub(crate) h: u32, pub(crate) turn: u32, pub(crate) rate: u32, pub(crate) ch: u32, pub(crate) config: Vec<u8>, pub(crate) s: Vec<Sample> }
+pub(crate) struct Movie { pub(crate) tracks: Vec<Track>, pub(crate) us: i64 }
 
 fn be32(d: &[u8], o: usize) -> u32 { d.get(o..o + 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap())) }
 fn be64(d: &[u8], o: usize) -> u64 { (be32(d, o) as u64) << 32 | be32(d, o + 4) as u64 }
@@ -102,7 +103,7 @@ fn track(d: &[u8], scale: u32) -> Option<Track> {
     if let Some(k) = find(st, &[b"stss"]) { for s in &mut t.s { s.key = false; } for r in 0..(be32(k, 4) as usize).min(k.len() / 4) { let i = be32(k, 8 + r * 4) as usize; if i > 0 && i <= t.s.len() { t.s[i - 1].key = true; } } }
     Some(t)
 }
-fn movie(d: &[u8]) -> Option<Movie> {
+pub(crate) fn movie(d: &[u8]) -> Option<Movie> {
     let h = find(d, &[b"mvhd"])?;
     let (scale, n) = if *h.first()? == 1 { (be32(h, 20), be64(h, 24) as i64) } else { (be32(h, 12), be32(h, 16) as i64) };
     let tracks: Vec<Track> = boxes(d).filter(|b| b.0 == b"trak").filter_map(|b| track(b.1, scale)).filter(|t| !t.s.is_empty()).collect();
@@ -146,12 +147,14 @@ fn aac(h: i64) -> &'static mut Aac { unsafe { &mut *(h as usize as *mut Aac) } }
 fn vid(h: i64) -> &'static mut Decoder { unsafe { &mut *(h as usize as *mut Decoder) } }
 impl Track {
     /// H.265; some files call it `bvc1`
-    fn hevc(&self) -> bool { matches!(&self.codec, b"hvc1" | b"hev1" | b"bvc1") && self.config.len() > 22 }
+    pub(crate) fn hevc(&self) -> bool { matches!(&self.codec, b"hvc1" | b"hev1" | b"bvc1") && self.config.len() > 22 }
     /// Is there a decoder for these pictures? For H.265 only with 8 bits, and colours for every second sample.
-    fn known(&self) -> bool { matches!(&self.codec, b"avc1" | b"avc3") && self.config.len() > 6 || self.hevc() && self.config[16] & 3 == 1 && (self.config[17] | self.config[18]) & 7 == 0 }
+    pub(crate) fn known(&self) -> bool { matches!(&self.codec, b"avc1" | b"avc3") && self.config.len() > 6 || self.hevc() && self.config[16] & 3 == 1 && (self.config[17] | self.config[18]) & 7 == 0 }
     /// Bytes that hold the length of a unit, and the parameter sets with start codes
-    fn sets(&self) -> (usize, Vec<u8>) { if self.hevc() { h265::config(&self.config) } else { h264::config(&self.config) } }
+    pub(crate) fn sets(&self) -> (usize, Vec<u8>) { if self.hevc() { h265::config(&self.config) } else { h264::config(&self.config) } }
 }
+/// The movie header box of an MP4 file, which is what `movie` reads.
+pub(crate) fn moov(d: &[u8]) -> Option<&[u8]> { find(d, &[b"moov"]) }
 fn bytes(vm: &Vm, r: u32, n: usize) -> &'static [u8] { let b = vm.heap.bytes(r); &b[..n.min(b.len())] }
 pub fn register(n: &mut Nats) {
     n.class("Ltinydroid/Player;");

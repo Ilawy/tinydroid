@@ -158,7 +158,6 @@ impl Shot {
     /// Width and height as it is seen
     pub fn seen(&self) -> (usize, usize) { let [_, _, w, h] = self.crop; if self.turn & 1 != 0 { (h, w) } else { (w, h) } }
 }
-#[cfg(test)]
 impl Shot {
     /// A picture out of nothing: (plane, column, line)
     pub fn made(w: usize, h: usize, crop: [usize; 4], v: impl Fn(usize, usize, usize) -> u8) -> Rc<Shot> {

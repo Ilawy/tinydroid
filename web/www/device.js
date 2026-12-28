@@ -88,6 +88,7 @@ function read(id, off, p, n) {
   else bytes(p, n).set(new Uint8Array(sync.readAsArrayBuffer(s.blob.slice(off, off + n))));
   return n;
 }
+let camFrame = null, camW = 0, camH = 0, camSeq = 0, camLens = 1;
 let turned = null;
 const shape = (w, h) => { turned = null; if (ctx.canvas.width === w) return; ctx.canvas.width = w; ctx.canvas.height = h; post({ turned: [w, h] }); };
 const env = {
@@ -119,6 +120,10 @@ const env = {
   js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
   js_commit: (p, n) => commit(bytes(p, n).slice()),
   js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
+  js_cam_info: () => camFrame && camW && camH ? ((camW << 16) | camH) : 0,
+  js_cam_seq: () => camSeq,
+  js_cam_read: p => { if (!camFrame) return 0; bytes(p, camFrame.length).set(camFrame); return camFrame.length; },
+  js_cam_lens: () => camLens,
 };
 
 // ---- running ----
@@ -206,5 +211,6 @@ const on = {
   compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
   save() { if (running) save(); },
   sound() { heard = true; if (running) ex.sound(); },
+  camframe(m) { camW = m.w; camH = m.h; camLens = m.lens; camFrame = new Uint8Array(m.buf); camSeq++; },
 };
 onmessage = e => Promise.resolve(on[e.data.t](e.data)).catch(x => post({ event: 'dead ' + (x.stack || x) }));

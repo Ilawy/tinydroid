@@ -159,9 +159,34 @@ w.onmessage = ({ data: d }) => {
   else if (d.event) event(d.event, d);
 };
 w.onerror = e => say('This browser cannot run it', e.message || '');
-fetch('packs.json').then(r => r.ok ? r.json() : Promise.reject('packs.json is missing. tools/web.sh makes it.')).then(p => {
+// ?camera=user (a webcam, in front) or ?camera=environment (behind): the page asks for it before the device starts
+async function startCamera() {
+  const m = /[?&]camera(?:=([^&]*))?/.exec(location.search);
+  if (!m) return;
+  const want = m[1] === 'environment' || m[1] === 'front' ? (m[1] === 'environment' ? 'environment' : 'user') : 'user';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { tell('This page cannot reach a camera in this browser (https or localhost is needed).'); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: want }, audio: false });
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream;
+    await v.play();
+    for (let i = 0; i < 100 && !v.videoWidth; i++) await new Promise(r => setTimeout(r, 20));
+    if (!v.videoWidth) throw new Error('the camera gave no picture');
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    const facing = stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings().facingMode;
+    const lens = facing === 'environment' ? 1 : 0;
+    let last = 0;
+    const tick = t => {
+      if (t - last >= 33) { last = t; if (v.readyState >= 2 && v.videoWidth) { if (c.width !== v.videoWidth || c.height !== v.videoHeight) { c.width = v.videoWidth; c.height = v.videoHeight; } g.drawImage(v, 0, 0); const d = g.getImageData(0, 0, c.width, c.height); send({ t: 'camframe', w: c.width, h: c.height, lens, buf: d.data.buffer }, [d.data.buffer]); } }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    logline('camera: ' + (facing || want) + ' ' + v.videoWidth + 'x' + v.videoHeight);
+  } catch (e) { tell('The camera could not be opened: ' + esc(String((e && e.message) || e))); logline('camera: ' + e); }
+}
+fetch('packs.json').then(r => r.ok ? r.json() : Promise.reject('packs.json is missing. tools/web.sh makes it.')).then(async p => {
   names = p.apps;
   const u = f => new URL(f, location.href).href;
+  await startCamera();
   send({ t: 'init', canvas: off, dpi: 320, wasm: u('tinydroid.wasm'), packs: p.packs.map(x => ({ url: u(x.file), size: x.size })), apps: p.apps, forget: /forget/.test(location.search), level: +(/level=(\d)/.exec(location.search) || [0, 4])[1], trace: +(/trace=(\d+)/.exec(location.search) || [0, 0])[1] }, [off]);
 }).catch(e => say('The files of the system could not be loaded', String(e)));
 

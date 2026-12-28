@@ -677,6 +677,12 @@ pub fn queue_at(vm: &mut Vm, s: &SurfRc, b: Rc<Bmp>, stamp: i64) {
     let st = { let mut m = s.borrow_mut(); m.c = Content::Buf(b); m.dirty = true; m.at = now; if m.st != 0 { vm.ext.fw.pictures += 1; } if m.w == 0 { if let Content::Buf(b) = &m.c { let (w, h) = (b.w, b.h); m.w = w; m.h = h; } } m.st };
     if st != 0 { tell(vm, st, "Landroid/graphics/SurfaceTexture;", "postEventFromNative(Ljava/lang/ref/WeakReference;)V", "mOnFrameAvailableHandler"); } else { rt_schedule(vm); }
 }
+/// Push an encoded JPEG into an ImageReader; other surfaces have no use for one.
+pub fn queue_jpeg(vm: &mut Vm, s: &SurfRc, j: Rc<Vec<u8>>, stamp: i64) {
+    if s.borrow().id == 0 { return; }
+    let reader = { let mut m = s.borrow_mut(); m.stamp = stamp; m.frames += 1; m.line.as_mut().map(|l| { l.add_jpeg(j, stamp); l.weak }) };
+    if let Some(w) = reader { tell(vm, w, "Landroid/media/ImageReader;", "postEventFromNative(Ljava/lang/Object;)V", "mListenerHandler"); }
+}
 /// There is something new for the object behind this weak reference. The thread of its handler hears of it, without a detour
 /// over the main thread, which may be busy.
 fn tell(vm: &mut Vm, weak: u32, class: &'static str, f: &'static str, handler: &str) {
