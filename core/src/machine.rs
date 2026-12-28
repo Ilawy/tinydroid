@@ -342,6 +342,7 @@ impl Machine {
         vm.start()?;
         vm.start_daemons()?;
         crate::fw::camera::init(&mut vm);
+        crate::fw::loc::init(&mut vm);
         Ok(Machine { vm, down: 0, went: 0, pull: false, keep: Keeper { budget: c.budget_mb as u64 * 1024, ..Default::default() }, _only: only })
     }
     /// Boot into an app (guest path of its APK) or the home screen ("").
@@ -397,6 +398,7 @@ impl Machine {
         crate::fw::ledger::tick(&mut self.vm, now);
         let cnow = self.vm.host.now();
         let camera = crate::fw::camera::tick(&mut self.vm, cnow);
+        let loc = crate::fw::loc::tick(&mut self.vm, cnow);
         let rest = crate::fw::view::part_ways(&mut self.vm, now);
         let d = match r { None => return 0, Some(u64::MAX) => u64::MAX, Some(t) => t.saturating_sub(now) };
         if d > 3 * MS && again > 0 && jobs > 0 { crate::near::step(&mut self.vm, now); }
@@ -404,7 +406,7 @@ impl Machine {
         #[cfg(target_arch = "x86_64")]
         let d = if d > 3 * MS && again > 0 && jobs > 0 { let t = self.vm.host.spent(); let more = crate::dj::ahead(&mut self.vm, d); if std::mem::take(&mut self.vm.dj.warm.slept) { self.keep.work += 50 * MS; } if let Some(c) = &mut self.vm.ext.fw.pulse.cost { c.last += self.vm.host.spent() - t; } d.min(more) } else { d };
         let d = if d > 3 * MS && again > 0 && jobs > 0 { let t = self.vm.host.spent(); let more = crate::facts::step(&mut self.vm, now, d); if let Some(c) = &mut self.vm.ext.fw.pulse.cost { c.last += self.vm.host.spent() - t; } d.min(more) } else { d };
-        (if self.vm.ext.fw.ui.bar != 0 || self.vm.ext.fw.ui.meter { d.min(1_000_000_000) } else { d }).min(again).min(sound).min(jobs).min(self.vm.ext.files.fs.soon()).min(self.vm.ext.files.watch.next(now)).min(rest).min(camera)
+        (if self.vm.ext.fw.ui.bar != 0 || self.vm.ext.fw.ui.meter { d.min(1_000_000_000) } else { d }).min(again).min(sound).min(jobs).min(self.vm.ext.files.fs.soon()).min(self.vm.ext.files.watch.next(now)).min(rest).min(camera).min(loc)
     }
     /// Times memory was given back, and what that cost.
     /// Time spent on finding and packing unused memory, in ns

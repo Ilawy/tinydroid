@@ -89,6 +89,7 @@ function read(id, off, p, n) {
   return n;
 }
 let camFrame = null, camW = 0, camH = 0, camSeq = 0, camLens = 1;
+let locFix = null, locSeq = 0;
 let turned = null;
 const shape = (w, h) => { turned = null; if (ctx.canvas.width === w) return; ctx.canvas.width = w; ctx.canvas.height = h; post({ turned: [w, h] }); };
 const env = {
@@ -124,6 +125,14 @@ const env = {
   js_cam_seq: () => camSeq,
   js_cam_read: p => { if (!camFrame) return 0; bytes(p, camFrame.length).set(camFrame); return camFrame.length; },
   js_cam_lens: () => camLens,
+  js_loc_seq: () => locSeq,
+  js_loc_lat: () => locFix ? locFix.lat : 0,
+  js_loc_lon: () => locFix ? locFix.lon : 0,
+  js_loc_alt: () => locFix ? (locFix.alt || 0) : 0,
+  js_loc_acc: () => locFix ? (locFix.acc || 20) : 20,
+  js_loc_speed: () => locFix ? (locFix.speed || 0) : 0,
+  js_loc_bearing: () => locFix ? (locFix.heading || 0) : 0,
+  js_loc_time: () => locFix ? locFix.time : Date.now(),
 };
 
 // ---- running ----
@@ -212,5 +221,6 @@ const on = {
   save() { if (running) save(); },
   sound() { heard = true; if (running) ex.sound(); },
   camframe(m) { camW = m.w; camH = m.h; camLens = m.lens; camFrame = new Uint8Array(m.buf); camSeq++; },
+  locfix(m) { locFix = m; locSeq++; },
 };
 onmessage = e => Promise.resolve(on[e.data.t](e.data)).catch(x => post({ event: 'dead ' + (x.stack || x) }));

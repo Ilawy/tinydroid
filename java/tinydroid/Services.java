@@ -104,6 +104,7 @@ public final class Services {
             case "account": return Accounts.get();
             case "webviewupdate": return Sys.implement(Web.Update.class);
             case "media.camera": return Cam.get();
+            case "location": return Loc.get();
         }
         for (int i = 0; i < AUTO.length; i += 2) {
             if (!AUTO[i].equals(name)) continue;

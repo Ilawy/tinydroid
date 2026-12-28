@@ -254,11 +254,16 @@ public abstract class Pm extends IPackageManager.Stub {
         int lens = Cam.lens();
         return f.equals("android.hardware.camera.any") || f.equals("android.hardware.camera") || lens == 0 && f.equals("android.hardware.camera.front") || lens == 1 && f.equals("android.hardware.camera.back");
     }
+    private static boolean locationFeature(String f) {
+        if (!Loc.available()) return false;
+        return f.equals("android.hardware.location") || f.equals("android.hardware.location.gps") || f.equals("android.hardware.location.network");
+    }
     public ParceledListSlice getSystemAvailableFeatures() {
         ArrayList<FeatureInfo> l = new ArrayList<>();
         ArrayList<String> n = new ArrayList<>(Arrays.asList(FEATURES));
         if (phone()) Collections.addAll(n, PHONE);
-        for (String f : new String[] { PackageManager.FEATURE_CAMERA_ANY, PackageManager.FEATURE_CAMERA, Cam.lens() == 0 ? PackageManager.FEATURE_CAMERA_FRONT : PackageManager.FEATURE_CAMERA }) if (cameraFeature(f) && !n.contains(f)) n.add(f);
+        for (String f : new String[] { PackageManager.FEATURE_CAMERA_ANY, PackageManager.FEATURE_CAMERA, Cam.lens() == 0 ? PackageManager.FEATURE_CAMERA_FRONT : PackageManager.FEATURE_CAMERA,
+            "android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network" }) if ((cameraFeature(f) || locationFeature(f)) && !n.contains(f)) n.add(f);
         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
         for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
         FeatureInfo gl = new FeatureInfo(); gl.reqGlEsVersion = 0x30000; l.add(gl);

@@ -183,10 +183,23 @@ async function startCamera() {
     logline('camera: ' + (facing || want) + ' ' + v.videoWidth + 'x' + v.videoHeight);
   } catch (e) { tell('The camera could not be opened: ' + esc(String((e && e.message) || e))); logline('camera: ' + e); }
 }
+// ?location=1: ask the browser for this device's location before the device starts
+async function startLocation() {
+  if (!/[?&]location=/.test(location.search)) return;
+  if (!navigator.geolocation) { tell('This page cannot get a location in this browser (https or localhost is needed).'); return; }
+  try {
+    await new Promise((ok, no) => navigator.geolocation.watchPosition(p => {
+      const c = p.coords;
+      send({ t: 'locfix', lat: c.latitude, lon: c.longitude, alt: c.altitude, acc: c.accuracy, speed: c.speed || 0, heading: c.heading || 0, time: p.timestamp });
+      ok();
+    }, no, { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }));
+    logline('location: from the browser');
+  } catch (e) { tell('The location could not be read: ' + esc(String((e && e.message) || e))); logline('location: ' + e); }
+}
 fetch('packs.json').then(r => r.ok ? r.json() : Promise.reject('packs.json is missing. tools/web.sh makes it.')).then(async p => {
   names = p.apps;
   const u = f => new URL(f, location.href).href;
-  await startCamera();
+  await Promise.all([startCamera(), startLocation()]);
   send({ t: 'init', canvas: off, dpi: 320, wasm: u('tinydroid.wasm'), packs: p.packs.map(x => ({ url: u(x.file), size: x.size })), apps: p.apps, forget: /forget/.test(location.search), level: +(/level=(\d)/.exec(location.search) || [0, 4])[1], trace: +(/trace=(\d+)/.exec(location.search) || [0, 0])[1] }, [off]);
 }).catch(e => say('The files of the system could not be loaded', String(e)));
 

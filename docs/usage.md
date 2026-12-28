@@ -97,6 +97,9 @@ The port is open to this computer only, and it does not ask for a key. The shell
 | `--net`, `--offline` | allow the network (Linux, off unless given), block it (Windows, on unless given) |
 | `--share FOLDER` | a folder of the computer that apps see as `/sdcard/Computer` |
 | `--camera SPEC` | a camera for apps: `host[:N]` (this computer's camera), `image:FILE`, `video:FILE`, or `list` to see the cameras of this computer. Without it there is none |
+| `--location LAT,LON[,ALT]` | a fixed location for apps: latitude, longitude and optional altitude |
+| `--location gpx:FILE` | play a GPX track in a loop |
+| `--location host[:HOST:PORT]` | read a GPS receiver through `gpsd` (default `127.0.0.1:2947`) |
 | `--camera-lens back`, `front` | which side of a phone the camera says it is on (default: back) |
 | `--adb [PORT]`, `--no-adb` | let `adb` connect, on port 5555 or another one; do not |
 | `--console` | a shell of the device in this terminal |
@@ -133,6 +136,16 @@ Without `--camera`, apps see the same device as before: no camera, and the camer
 Camera2 apps can preview on a Surface, analyse YUV_420_888 pictures from an ImageReader, and capture JPEG photos. The camera has a fixed focus and no flash, and the sizes it offers are those of the source picture that fit a 4:3 or 16:9 shape. `--camera host` opens the camera only while an app has it open.
 
 Not yet: the old `android.hardware.Camera` API (so apps that have not moved to Camera2 do not open it), the NDK camera2 API, recording video through `MediaRecorder`, and the camera of a Windows computer. In the browser build, add `?camera=user` or `?camera=environment` to the page's address; the browser asks for the camera before the device starts.
+
+## Location
+
+Without `--location`, apps see no location providers and the location permission is refused. With it they see `gps`, `network` and `fused` providers and are asked for `ACCESS_FINE_LOCATION` or `ACCESS_COARSE_LOCATION` as on a phone. Apps with only coarse permission get coordinates rounded to about 200 m and an accuracy of at least 2000 m.
+
+- `--location 30.0444,31.2357,25` — fixed coordinates, with optional altitude in metres.
+- `--location gpx:track.gpx` — follow the `<trkpt>` points of a GPX file in a loop, using the `<time>` of each point when it has one.
+- `--location host` — read a GPS receiver attached to this computer through `gpsd` (`--location host:192.168.1.5:2947` for a receiver elsewhere). This is also how a USB GPS or a phone sharing its GPS with `gpsd` is used.
+
+In the browser build, add `?location=1` to the page's address; the browser asks for its location before the device starts. WebView geolocation (`GeolocationPermissions`) is not wired to it yet.
 
 ## Language
 
@@ -251,7 +264,7 @@ To measure yourself, build Tinydroid and run `python3 tests/memori.py`, or `tool
 - One app at a time. Nothing goes on in the background: jobs and alarms run while their app is open. So does what it notifies about: a dot beside the clock says that there is something, and pulling at the status bar shows it.
 - An app has one process. A service that its manifest puts into a second one is not started; if the app binds to it, it runs in the same process.
 - Native code only for arm64-v8a.
-- No microphone, location, sensors, Bluetooth or telephone. Camera2 apps see a virtual camera only when `--camera` is given; Camera1 apps, the NDK camera and video recording are not there.
+- No microphone, sensors, Bluetooth or telephone. Camera2 apps see a virtual camera only with `--camera`; Camera1 apps, the NDK camera and video recording are not there. Location providers appear only with `--location`; reverse geocoding and GNSS satellite details are not there.
 - Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player does not open MKV and WebM.
 - Sound: AAC, MP3, Ogg Vorbis, Opus, FLAC and WAV. HE-AAC plays without its high frequencies.
 - Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games. ASTC textures need a card.

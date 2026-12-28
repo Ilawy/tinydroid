@@ -398,6 +398,11 @@ pub trait Host {
     fn camera_close(&mut self) {}
     /// Names of the cameras on this computer, for `--camera list`.
     fn camera_list(&mut self) -> Vec<String> { vec![] }
+    // location: fixed coordinates, a track, or a GPS receiver of the computer
+    fn location_input(&mut self) -> Option<crate::fw::loc::Setup> { None }
+    fn location_open(&mut self) -> Result<(), String> { Err("no location source on this computer".into()) }
+    fn location_latest(&mut self) -> Option<crate::fw::loc::Fix> { None }
+    fn location_close(&mut self) {}
 }
 
 /// A program to start: its file, its folder, arguments, environment, places in the files that have another name (two each: name, place), and archives with the folders in

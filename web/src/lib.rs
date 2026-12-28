@@ -35,10 +35,19 @@ extern "C" {
     fn js_cam_read(p: *mut u8) -> i32;
     /// 0: in front (user), 1: behind (environment).
     fn js_cam_lens() -> i32;
+    /// Location from the browser's geolocation, if the user gave one.
+    fn js_loc_seq() -> f64;
+    fn js_loc_lat() -> f64;
+    fn js_loc_lon() -> f64;
+    fn js_loc_alt() -> f64;
+    fn js_loc_acc() -> f64;
+    fn js_loc_speed() -> f64;
+    fn js_loc_bearing() -> f64;
+    fn js_loc_time() -> f64;
 }
 fn log(p: i32, s: &str) { unsafe { js_log(p, s.as_ptr(), s.len()) } }
 
-struct H { cam_seen: f64 }
+struct H { cam_seen: f64, loc_seen: f64 }
 /// Linear memory minus what was never touched: parts of mapped files that
 /// nobody has read, the card table of address space without a heap, and
 /// stacks and buffers as far as nobody has written to them.
@@ -77,6 +86,23 @@ impl Host for H {
         Some((w, h, seq as u64))
     }
     fn camera_close(&mut self) { self.cam_seen = unsafe { js_cam_seq() }; }
+    fn location_input(&mut self) -> Option<tinydroid_core::fw::loc::Setup> {
+        if unsafe { js_loc_seq() } <= 0.0 { return None; }
+        Some(tinydroid_core::fw::loc::Setup { input: tinydroid_core::fw::loc::Input::Host })
+    }
+    fn location_open(&mut self) -> Result<(), String> { Ok(()) }
+    fn location_latest(&mut self) -> Option<tinydroid_core::fw::loc::Fix> {
+        let seq = unsafe { js_loc_seq() };
+        if seq <= self.loc_seen { return None; }
+        self.loc_seen = seq;
+        Some(tinydroid_core::fw::loc::Fix {
+            lat: unsafe { js_loc_lat() }, lon: unsafe { js_loc_lon() },
+            alt: unsafe { js_loc_alt() }, has_alt: unsafe { js_loc_alt() } != 0.0,
+            acc: unsafe { js_loc_acc() } as f32, speed: unsafe { js_loc_speed() } as f32,
+            bearing: unsafe { js_loc_bearing() } as f32, time_ms: unsafe { js_loc_time() } as i64,
+        })
+    }
+    fn location_close(&mut self) { self.loc_seen = unsafe { js_loc_seq() }; }
 }
 static mut LEVEL: i32 = 4;
 static mut SOUND: bool = false;
@@ -113,7 +139,7 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
         c.here(tinydroid_core::machine::languages(&shown.split(',').map(|s| s.to_string()).collect::<Vec<_>>(), counts), zone.into(), match hours { "24" => Some(true), "12" => Some(false), _ => None }, &set);
     }
     for l in apps { if let Some((p, i)) = l.rsplit_once(' ') { f.bind(p, i.parse().unwrap_or(0)); } }
-    let mut x = match Machine::new(Box::new(H { cam_seen: -1.0 }), Box::new(f), &jars, &c) { Ok(x) => x, Err(e) => { log(7, &e); return 2; } };
+    let mut x = match Machine::new(Box::new(H { cam_seen: -1.0, loc_seen: -1.0 }), Box::new(f), &jars, &c) { Ok(x) => x, Err(e) => { log(7, &e); return 2; } };
     if let Err(e) = x.open(&open) { log(7, &e); return 3; }
     M = Some(x);
     0

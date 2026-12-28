@@ -1056,3 +1056,9 @@ Aplikasi ini macet saat dibuka.
 
 Go back to the home screen?
 Kembali ke beranda?
+
+Location
+Lokasi
+
+Allow {0} to access this device's location?
+Izinkan {0} mengakses lokasi perangkat ini?
