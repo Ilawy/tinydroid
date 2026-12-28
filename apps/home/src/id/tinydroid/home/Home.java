@@ -18,7 +18,7 @@ import static tinydroid.Sys.tr;
 
 /** The home screen: a clock, what the whole system costs, and the apps. */
 public class Home extends Activity {
-    static final int BATAS = 50;
+    static final int LIMIT = 50;
     final Handler h = new Handler(Looper.getMainLooper());
     final List<Apps.App> apps = new ArrayList<>();
     final Map<String, Bitmap> icons = new HashMap<>();
@@ -61,7 +61,7 @@ public class Home extends Activity {
         row.setPadding(dp(12), 0, dp(12), 0);
         used = text(24, 0xff0b2a6f, "sans-serif-medium");
         TextView of = text(14, 0xff4a5a78, "sans-serif");
-        of.setText(tr("RAM of the whole system, limit {0} MB", BATAS));
+        of.setText(tr("RAM of the whole system, limit {0} MB", LIMIT));
         row.addView(used);
         LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(0, -2, 1); ol.setMarginStart(dp(10)); ol.bottomMargin = dp(2);
         row.addView(of, ol);
@@ -92,7 +92,7 @@ public class Home extends Activity {
         if (seen != Apps.turn && waiting == 0) reload();
         long[] m = Sys.memory();
         int mb = Math.round((m[1] != 0 ? m[1] : m[0]) / 1024f);
-        if (mb != last) { last = mb; used.setText(mb + " MB"); gauge.set(mb / (float) BATAS); }
+        if (mb != last) { last = mb; used.setText(mb + " MB"); gauge.set(mb / (float) LIMIT); }
         h.postDelayed(this, 2000);
     } };
 
@@ -102,7 +102,7 @@ public class Home extends Activity {
         seen = Apps.turn;
         for (Apps.App a : Apps.list()) if (!a.home && !a.main.isEmpty()) apps.add(a);
         // the file manager and the settings are parts of this app
-        for (String[] x : new String[][] { { "/berkas", "Berkas", tr("Files") }, { "/setelan", "Atur", tr("Settings") } }) {
+        for (String[] x : new String[][] { { "/files", "Files", tr("Files") }, { "/settings", "Settings", tr("Settings") } }) {
             Apps.App f = new Apps.App();
             f.file = x[0]; f.pkg = getPackageName(); f.main = "id.tinydroid.home." + x[1]; f.label = x[2]; f.version = "";
             apps.add(f);
@@ -124,7 +124,7 @@ public class Home extends Activity {
         new Thread(() -> { for (String f : l) Apps.add(f); h.post(this::reload); }, "names").start();
     }
     void open(Apps.App a) { startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.pkg, a.main)); }
-    static boolean own(Apps.App a) { return a.file.equals("/berkas") || a.file.equals("/setelan"); }
+    static boolean own(Apps.App a) { return a.file.equals("/files") || a.file.equals("/settings"); }
     void menu(Apps.App a) {
         if (own(a)) { open(a); return; }
         final List<String> l = new ArrayList<>();
@@ -164,7 +164,7 @@ public class Home extends Activity {
                     n = a.label;
                     int r = a.ram();
                     if (r > 0) m = Math.round(r / 1024f) + " MB";
-                    if (own(a)) { if (a.file.equals("/berkas")) files(c); else knobs(c); c.drawText(n, cx, top + i56 + dp(17), t); continue; }
+                    if (own(a)) { if (a.file.equals("/files")) files(c); else knobs(c); c.drawText(n, cx, top + i56 + dp(17), t); continue; }
                     Bitmap b = icons.get(a.pkg);
                     if (b == null) { b = a.icon(); if (b != null) icons.put(a.pkg, b); }
                     p.setColor(0xff000000);

@@ -21,10 +21,10 @@ jobs:
         with:
           path: |
             image
-            ~/tinydroid-alat
-          key: android-${{ hashFiles('tools/mkimage.py', 'tools/dev/sysroot.py', 'tools/dev/siapkan.sh', 'tools/dev/fdroid.sh', 'tools/start.used') }}
+            ~/tinydroid-tools
+          key: android-${{ hashFiles('tools/mkimage.py', 'tools/dev/sysroot.py', 'tools/dev/setup.sh', 'tools/dev/fdroid.sh', 'tools/start.used') }}
       - if: steps.android.outputs.cache-hit != 'true'
-        run: bash tools/dev/siapkan.sh -y && bash tools/dev/fdroid.sh
+        run: bash tools/dev/setup.sh -y && bash tools/dev/fdroid.sh
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -35,9 +35,9 @@ jobs:
       - run: bash tools/dev/java.sh
       - run: cargo build --profile quick -p tinydroid
       - run: cargo test --profile quick -p tinydroid-core --lib
-      - run: bash tests/semua.sh
+      - run: bash tests/all.sh
       - if: failure()
-        run: tail -n 60 target/tes/*.log
+        run: tail -n 60 target/tests/*.log
 
   windows:
     if: ${{ !github.event.repository.private }}

@@ -40,7 +40,7 @@ public final class Misc {
             i.flags = android.view.Display.FLAG_SECURE | android.view.Display.FLAG_SUPPORTS_PROTECTED_BUFFERS;
             i.logicalWidth = i.appWidth = d[0]; i.logicalHeight = i.appHeight = d[1]; i.smallestNominalAppWidth = i.smallestNominalAppHeight = Math.min(d[0], d[1]); i.largestNominalAppWidth = i.largestNominalAppHeight = Math.max(d[0], d[1]);
             i.logicalDensityDpi = d[2]; i.physicalXDpi = i.physicalYDpi = d[2]; i.rotation = d[4]; i.state = android.view.Display.STATE_ON;
-            i.modeId = i.defaultModeId = 1; i.supportedModes = new android.view.Display.Mode[] { new android.view.Display.Mode(1, d[d[4] & 1], d[1 - (d[4] & 1)], Setelan.hz()) };
+            i.modeId = i.defaultModeId = 1; i.supportedModes = new android.view.Display.Mode[] { new android.view.Display.Mode(1, d[d[4] & 1], d[1 - (d[4] & 1)], Prefs.hz()) };
             i.supportedColorModes = new int[] { 0 };
             i.appVsyncOffsetNanos = 1000000; i.presentationDeadlineNanos = 1000000000 / d[3];
             return i;
@@ -280,8 +280,8 @@ public final class Misc {
         public int getProperty(int id, BatteryProperty p) { p.setLong(id == BatteryManager.BATTERY_PROPERTY_CAPACITY ? 80 : id == BatteryManager.BATTERY_PROPERTY_STATUS ? BatteryManager.BATTERY_STATUS_DISCHARGING : 0); return 0; }
     }
     public abstract static class Idle extends IDeviceIdleController.Stub {
-        public boolean isPowerSaveWhitelistApp(String p) { return Setelan.stays(p); }
-        public boolean isPowerSaveWhitelistExceptIdleApp(String p) { return Setelan.stays(p); }
+        public boolean isPowerSaveWhitelistApp(String p) { return Prefs.stays(p); }
+        public boolean isPowerSaveWhitelistExceptIdleApp(String p) { return Prefs.stays(p); }
     }
     /** Alarms are delayed messages: there is no other process to wake. */
     public abstract static class Alarm extends IAlarmManager.Stub {

@@ -13,25 +13,25 @@ class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def say(s, b): s.send_response(200); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b)
     def cut(s): s.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0)); s.close_connection = True; socket.close(s.connection.detach()); return True # as when somebody pulls the plug
-    def do_GET(s): s.path == '/putus' and s.cut() or s.say(b'halo dari server' if s.path == '/hello' else str(n.server_address[1]).encode() if s.path == '/akhir' else CA if s.path == '/ca.pem' else s.connection.version().encode() if s.path == '/tls' else bytes(2 << 20)) if s.path != '/tidak-ada' else (s.send_response(404), s.send_header('Content-Length', '0'), s.end_headers())
+    def do_GET(s): s.path == '/cut' and s.cut() or s.say(b'hail from server' if s.path == '/hello' else str(n.server_address[1]).encode() if s.path == '/end' else CA if s.path == '/ca.pem' else s.connection.version().encode() if s.path == '/tls' else bytes(2 << 20)) if s.path != '/not-there' else (s.send_response(404), s.send_header('Content-Length', '0'), s.end_headers())
     def do_POST(s): s.say(s.rfile.read(int(s.headers['Content-Length'])))
     def log_message(s, *a): pass
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
 class E(socketserver.ThreadingTCPServer): daemon_threads = True
 class N(socketserver.BaseRequestHandler):
-    """Says with one letter who it is that comes, and later how that connection ended: "akhir X" waits for it."""
+    """Says with one letter who it is that comes, and later how that connection ended: "end X" waits for it."""
     ends, new = {}, threading.Condition()
     def handle(s):
         a = s.request.recv(100).decode()
-        if a.startswith('akhir '):
+        if a.startswith('end '):
             x = a.split(' ', 1)[1]
-            with N.new: N.new.wait_for(lambda: x in N.ends, 3); s.request.sendall(N.ends.get(x, 'masih ada').encode())
+            with N.new: N.new.wait_for(lambda: x in N.ends, 3); s.request.sendall(N.ends.get(x, 'still there').encode())
             return
         s.request.sendall(b'!'); got = b''
         try:
             while (b := s.request.recv(100)): got += b
         except OSError as e: got += b' ' + type(e).__name__.encode()
-        with N.new: N.ends[a] = 'berakhir ' + got.decode(); N.new.notify_all()
+        with N.new: N.ends[a] = 'ended ' + got.decode(); N.new.notify_all()
 n = E(('127.0.0.1', 0), N); threading.Thread(target=n.serve_forever, daemon=True).start()
 w = S(('127.0.0.1', 0), H); u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(('127.0.0.1', w.server_port))
 def echo():

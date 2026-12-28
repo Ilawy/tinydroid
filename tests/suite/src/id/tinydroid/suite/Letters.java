@@ -156,7 +156,7 @@ public class Letters {
             for (int i = 0; i < 48 * 48; i++) if (Math.abs((x.getPixel(i % 48, i / 48) >>> 24) - (y.getPixel(47 - i % 48, i / 48) >>> 24)) > 40) off++; if (off > 20) throw new AssertionError(off + " points differ");
         });
         s.test("letters: the device in another place", () -> {
-            Class<?> c = Class.forName("tinydroid.Setelan");
+            Class<?> c = Class.forName("tinydroid.Prefs");
             java.util.function.BiConsumer<String, String> set = (what, v) -> { java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1); s.runOnUiThread(() -> { try { c.getMethod(what, String.class).invoke(null, v); } catch (Exception e) { throw new RuntimeException(e); } finally { l.countDown(); } }); try { l.await(); } catch (InterruptedException e) { } };
             List<String> told = Collections.synchronizedList(new ArrayList<>());
             android.content.ComponentCallbacks k = new android.content.ComponentCallbacks() {
