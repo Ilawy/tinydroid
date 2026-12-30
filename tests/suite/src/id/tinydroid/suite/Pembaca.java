@@ -19,6 +19,7 @@ final class Pembaca {
     static native int jalur(android.graphics.Path p);
     static native int huruf(boolean asian);
     static native int asli(HardwareBuffer h, SharedMemory m, byte[] png, Object[] back);
+    static native int images();
     static native int video(Surface s, int w, int h, int n, int format);
     static final int RED = 0xffff0000, GREEN = 0xff00ff00, BLUE = 0xff0000ff;
     static final long GPU = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_CPU_WRITE_OFTEN;
@@ -79,6 +80,7 @@ final class Pembaca {
             SharedMemory m = SharedMemory.create("pal", 5000); ByteBuffer b = m.mapReadWrite(); b.put(new byte[] { 1, 2, 3 }); Bitmap z = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888); z.setPixels(new int[] { RED, GREEN, BLUE, 0x80ffffff, 0x80ffffff, 0x80ffffff }, 0, 3, 0, 0, 3, 2); Object[] back = new HardwareBuffer[1];
             Gl.open(2); eq(asli(h, m, Gambar.pack(z, Bitmap.CompressFormat.PNG, 100), back), 0); Gl.close(); eq(b.get(4999), (byte) 42); eq(rgba(i.getPlanes()[0], 1, 0), GREEN); HardwareBuffer o = (HardwareBuffer) back[0]; eq(o.getWidth() + "x" + o.getHeight(), "16x8"); eq(Bitmap.wrapHardwareBuffer(o, null).copy(Bitmap.Config.ARGB_8888, false).getPixel(3, 4), 0xff308000); r.close();
         });
+        if (Pembaca.class.getClassLoader().getResource("lib/arm64-v8a/libgambar.so") != null) s.test("textures that share a hardware buffer", () -> { System.loadLibrary("gambar"); Gl.open(2); eq(images(), 0); Gl.close(); });
         if (Pembaca.class.getClassLoader().getResource("lib/arm64-v8a/libgambar.so") != null) s.test("a path that native code walks along", () -> {
             System.loadLibrary("gambar"); android.graphics.Path p = new android.graphics.Path(); p.lineTo(9, 9); eq(jalur(p) != 0, true); p.rewind(); p.moveTo(1, 2); p.lineTo(3, 4); p.quadTo(5, 6, 7, 8); p.cubicTo(9, 10, 11, 12, 13, 14); p.close(); eq(jalur(p), 0);
         });

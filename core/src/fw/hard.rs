@@ -7,6 +7,9 @@ use super::view::*;
 use super::*;
 use crate::gfx::paint::*;
 use crate::natives::lang::err;
+use crate::gl::Common;
+use crate::gl::tex::Level;
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 /// Numbers of formats, on which HardwareBuffer, PixelFormat and ImageFormat agree
@@ -19,19 +22,99 @@ const PRIVATE: i32 = 0x22;
 pub const YUV: i32 = 0x23;
 
 /// Native code holds one by its address and counts who does (`acquire` and `release` of AHardwareBuffer are those of Rc).
-pub struct Hard { pub b: Rc<Bmp>, pub fmt: i32, pub usage: u64, copy: RefCell<Vec<u8>> }
+pub struct Hard { pub b: Rc<Bmp>, pub fmt: i32, pub usage: u64, copy: RefCell<Vec<u8>>, /* what OpenGL sees, the version of the bitmap and of the picture that it has */ gl: RefCell<Option<Rc<Common>>>, gen: Cell<u32>, seen: Cell<u32>, /* the version of the picture in this buffer */ pub rev: Cell<u32>, /* the texture that holds the newest pixels on the graphics card */ pub(crate) gpu: RefCell<Option<crate::gl::host::HardGpu>> }
 impl Hard {
     /// A picture that is there. Everybody can read it, and OpenGL can draw with it.
-    pub fn of(b: Rc<Bmp>, usage: u64) -> Rc<Hard> { let fmt = match b.fmt { Fmt::Yuv => YUV, Fmt::Rgb565 => RGB565, Fmt::A8 => BLOB, _ => RGBA }; Rc::new(Hard { b, fmt, usage: usage | 0x103, copy: Default::default() }) }
+    pub fn of(b: Rc<Bmp>, usage: u64) -> Rc<Hard> { let fmt = match b.fmt { Fmt::Yuv => YUV, Fmt::Rgb565 => RGB565, Fmt::A8 => BLOB, _ => RGBA }; Rc::new(Hard { b, fmt, usage: usage | 0x103, copy: Default::default(), gl: Default::default(), gen: Cell::new(0), seen: Cell::new(0), rev: Cell::new(0), gpu: Default::default() }) }
     pub fn can(w: i32, h: i32, layers: i32, fmt: i32) -> bool { layers == 1 && w > 0 && h > 0 && match fmt { RGBA | RGBX | RGB565 => w <= 8192 && h <= 8192, BLOB => h == 1 && w <= 64 << 20, _ => false } }
     pub fn new(w: i32, h: i32, layers: i32, fmt: i32, usage: u64) -> Option<Rc<Hard>> {
         if !Hard::can(w, h, layers, fmt) { return None; }
         let b = Bmp::new(w, h, match fmt { RGB565 => Fmt::Rgb565, BLOB => Fmt::A8, _ => Fmt::Rgba });
         if fmt == RGBX { b.opaque.set(true); }
-        Some(Rc::new(Hard { b: Rc::new(b), fmt, usage, copy: Default::default() }))
+        Some(Rc::new(Hard { b: Rc::new(b), fmt, usage, copy: Default::default(), gl: Default::default(), gen: Cell::new(0), seen: Cell::new(0), rev: Cell::new(0), gpu: Default::default() }))
+    }
+    /// Its picture as rows of four bytes, the first one first.
+    pub fn rgba(&self) -> Vec<u8> {
+        let (w, h) = (self.b.w.max(0) as usize, self.b.h.max(0) as usize);
+        if self.b.fmt == Fmt::Rgba && self.b.yuv.is_none() && self.b.gl.is_none() { let d = self.b.px.borrow(); if d.len() >= w * h * 4 { return d[..w * h * 4].to_vec(); } }
+        let mut o = vec![0u8; w * h * 4];
+        let mut row = vec![0u32; w];
+        for y in 0..h { self.b.line(y as i32, &mut row); for x in 0..w { o[(y * w + x) * 4..(y * w + x + 1) * 4].copy_from_slice(&row[x].to_le_bytes()); } }
+        o
+    }
+    /// Take rows of four bytes as its picture.
+    pub fn put_rgba(&self, px: &[u8]) {
+        let (w, h) = (self.b.w.max(1) as usize, self.b.h.max(1) as usize);
+        let n = (w * h * 4).min(px.len());
+        let mut d = self.b.px.borrow_mut();
+        if d.is_empty() { *d = vec![0; w * h * self.b.fmt.bpp()].into(); }
+        if self.b.fmt == Fmt::Rgba && d.len() >= n { d[..n].copy_from_slice(&px[..n]); }
+        else { for y in 0..h { for x in 0..w { let o = (y * w + x) * 4; if o + 4 <= px.len() { let v = u32::from_le_bytes([px[o], px[o + 1], px[o + 2], px[o + 3]]); self.b.set(&mut d, x as i32, y as i32, v); } } } }
+        drop(d);
+        self.b.dirty();
+        let c = self.gl.borrow().clone();
+        if let Some(c) = c { let mut l = Level::new(crate::gl::tex::F::Rgba8, w, h, 1); let m = (w * h * 4).min(px.len()); l.px[..m].copy_from_slice(&px[..m]); c.put(l); self.seen.set(c.rev()); }
+        self.gen.set(self.b.gen.get());
+    }
+    /// A picture of it for OpenGL, shared by every texture that shows it. What was written into the bitmap since the last look is taken over.
+    pub fn common(&self) -> Rc<Common> {
+        let c = self.gl.borrow().clone();
+        if let Some(c) = c {
+            if self.b.gen.get() != self.gen.get() { let mut l = Level::new(crate::gl::tex::F::Rgba8, self.b.w.max(1) as usize, self.b.h.max(1) as usize, 1); self.fill(&mut l); c.put(l); self.gen.set(self.b.gen.get()); }
+            self.seen.set(c.rev());
+            return c;
+        }
+        let mut l = Level::new(crate::gl::tex::F::Rgba8, self.b.w.max(1) as usize, self.b.h.max(1) as usize, 1);
+        self.fill(&mut l);
+        let c = Common::new(Rc::new(l));
+        self.gen.set(self.b.gen.get());
+        self.seen.set(c.rev());
+        *self.gl.borrow_mut() = Some(c.clone());
+        c
+    }
+    fn fill(&self, l: &mut Level) {
+        let (w, h) = (self.b.w.max(0) as usize, self.b.h.max(0) as usize);
+        let (w, h) = (w.min(l.w), h.min(l.h));
+        if self.b.fmt == Fmt::Rgba && self.b.yuv.is_none() && self.b.gl.is_none() && l.f == crate::gl::tex::F::Rgba8 && l.row == w * 4 {
+            let d = self.b.px.borrow(); let n = w * h * 4;
+            if d.len() >= n { l.px[..n].copy_from_slice(&d[..n]); l.solid.set(false); return; }
+        }
+        let mut row = vec![0u32; w];
+        for y in 0..h { self.b.line(y as i32, &mut row); for x in 0..w { let o = y * l.row + x * 4; l.px[o..o + 4].copy_from_slice(&row[x].to_le_bytes()); } }
+        l.solid.set(false);
+    }
+    fn save(&self, l: &Level) {
+        let (w, h) = (self.b.w.max(1) as usize, self.b.h.max(1) as usize);
+        let n = w * h * self.b.fmt.bpp();
+        if self.b.fmt == Fmt::Rgba && l.f == crate::gl::tex::F::Rgba8 && l.row == w * 4 && l.w >= w && l.h >= h {
+            let mut d = self.b.px.borrow_mut(); if d.is_empty() { *d = vec![0; n].into(); }
+            if d.len() >= n { d[..n].copy_from_slice(&l.px[..n]); }
+            drop(d); self.b.dirty(); return;
+        }
+        { let mut d = self.b.px.borrow_mut(); if d.is_empty() { *d = vec![0; n].into(); } }
+        for y in 0..h.min(l.h) {
+            let mut d = self.b.px.borrow_mut();
+            for x in 0..w.min(l.w) { let o = y * l.row + x * 4; let v = u32::from_le_bytes([l.px[o], l.px[o + 1], l.px[o + 2], l.px[o + 3]]); self.b.set(&mut d, x as i32, y as i32, v); }
+        }
+        self.b.dirty();
+    }
+    /// What OpenGL drew is what the bitmap shows now.
+    pub fn pull(&self) {
+        if let Some(px) = crate::gl::host::hard_read(self) { self.put_rgba(&px); return; }
+        let c = self.gl.borrow().clone();
+        if let Some(c) = c {
+            if self.b.gen.get() != self.gen.get() { self.push(); }
+            else if c.rev() != self.seen.get() { self.save(&c.level()); self.gen.set(self.b.gen.get()); self.seen.set(c.rev()); }
+        }
+    }
+    /// What was written into the bitmap is what OpenGL sees now.
+    pub fn push(&self) {
+        let c = self.gl.borrow().clone();
+        if let Some(c) = c { if self.b.gen.get() != self.gen.get() { let mut l = Level::new(crate::gl::tex::F::Rgba8, self.b.w.max(1) as usize, self.b.h.max(1) as usize, 1); self.fill(&mut l); c.put(l); self.gen.set(self.b.gen.get()); self.seen.set(c.rev()); } }
     }
     /// Where its pixels are, and how many bytes each of them and each line has. Frames of videos and of OpenGL are copied for that.
     pub fn bits(&self) -> (*mut u8, usize, usize) {
+        self.pull();
         let mut p = self.b.px.borrow_mut();
         if !p.is_empty() { return (p.as_mut_ptr(), self.b.fmt.bpp(), self.b.stride()); }
         let mut c = self.copy.borrow_mut();
@@ -199,5 +282,5 @@ pub fn register(n: &mut Nats) {
 
     n.class("Landroid/graphics/Bitmap;");
     n.n("nativeGetHardwareBuffer", |vm, a| { let b = bmp(a.j(0)); let h = Hard::of(if b.fmt == Fmt::F16 { Rc::new(convert(b, Fmt::Rgba)) } else { b.clone() }, 0); java(vm, h) });
-    n.n("nativeWrapHardwareBufferBitmap", |vm, a| match hard(vm, a.r(0)).cloned() { Some(h) if h.b.fmt != Fmt::A8 => { h.b.hard.set(true); wrap_bitmap(vm, h.b.clone(), -1, None, false) }, Some(_) => Ok(0), None => err("Ljava/lang/IllegalStateException;", "This HardwareBuffer has been closed and cannot be used.") });
+    n.n("nativeWrapHardwareBufferBitmap", |vm, a| match hard(vm, a.r(0)).cloned() { Some(h) if h.b.fmt != Fmt::A8 => { h.pull(); h.b.hard.set(true); wrap_bitmap(vm, h.b.clone(), -1, None, false) }, Some(_) => Ok(0), None => err("Ljava/lang/IllegalStateException;", "This HardwareBuffer has been closed and cannot be used.") });
 }

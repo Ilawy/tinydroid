@@ -8,7 +8,7 @@ use crate::gl::api::{self, A as Args};
 use crate::gl::parse::Dim;
 use crate::gl::show::Frame;
 use crate::gl::tex::{Level, Planes, F};
-use crate::gl::{host, surf, Context, Shown, Store, Surface, SurfaceRc};
+use crate::gl::{host, surf, Common, Context, Shown, Store, Surface, SurfaceRc};
 use crate::heap::Ref;
 use crate::natives::lang::err;
 use crate::vm::*;
@@ -19,9 +19,9 @@ use std::rc::Rc;
 
 /// What `eglCreateWindowSurface` and others gave out. `nat`: the native window with a size of its own
 pub struct Sf { pub rc: SurfaceRc, pub win: Option<SurfRc>, pub nat: crate::a64::ndk::Held, cfg: u32, /* not before this moment the next frame */ at: u64, tries: u32, tex: u32, /* the time that belongs to the next frame, if the app has said it */ pub stamp: Option<i64> }
-/// What an image of EGL is made of: a texture, by its name, or a picture from elsewhere
+/// What an image of EGL is made of: a texture of our own renderer, one on the graphics card, or a picture from elsewhere
 #[derive(Clone)]
-pub enum Image { Tex(u32), Hard(Rc<super::hard::Hard>) }
+pub enum Image { Tex(Rc<Common>), Card(host::Of), Hard(Rc<super::hard::Hard>) }
 #[derive(Clone, Copy, Default)]
 pub struct Cur { pub ctx: u64, pub draw: u64, pub read: u64 }
 #[derive(Default)]
@@ -248,7 +248,7 @@ fn tell(vm: &mut Vm) {
         e.told = now;
         return vm.log(4, "gl", &s);
     }
-    let (calls, draws, prims, kb, dns) = context(vm).map_or((0, 0, 0, 0, 0), |c| { let kb = c.s().tex.values().map(|t| t.lv.iter().flatten().map(|l| l.px.len()).sum::<usize>()).sum::<usize>() >> 10; let r = (std::mem::take(&mut c.calls), std::mem::take(&mut c.draws), std::mem::take(&mut c.prims), kb, std::mem::take(&mut c.dns)); r });
+    let (calls, draws, prims, kb, dns) = context(vm).map_or((0, 0, 0, 0, 0), |c| { let kb = c.s().tex.values().map(|t| (0..t.lv.len().max(1)).filter_map(|i| t.level(i / t.faces(), i % t.faces())).map(|l| l.px.len()).sum::<usize>()).sum::<usize>() >> 10; let r = (std::mem::take(&mut c.calls), std::mem::take(&mut c.draws), std::mem::take(&mut c.prims), kb, std::mem::take(&mut c.dns)); r });
     let s = format!("frame of {:.1} ms: {:.2} ms in {} tiles, {:.2} ms in {} draw calls of {}, {} triangles; textures {kb} KiB", (now - e.told) as f64 / 60e6, ns as f64 / 60e6, t / 60, dns as f64 / 60e6, draws / 60, calls / 60, prims / 60);
     e.told = now;
     vm.log(4, "gl", &s);
@@ -263,7 +263,7 @@ pub fn holds(vm: &mut Vm, look: &dyn Fn(usize, usize) -> [usize; 3]) -> String {
     let of = |l: &Level| format!("{:?} {}x{}x{}", l.f, l.w, l.h, l.d);
     for (h, c) in &e.ctxs {
         let s = c.s();
-        for (n, t) in &s.tex { for (i, l) in t.lv.iter().enumerate() { if let Some(l) = l { add(&mut seen, "texture", format!("{n}.{i} {} x{}", of(l), Rc::strong_count(l)), l.px.as_ptr(), l.px.len()); } } }
+        for (n, t) in &s.tex { for i in 0..t.lv.len().max(1) { if let Some(l) = t.level(i / t.faces(), i % t.faces()) { add(&mut seen, "texture", format!("{n}.{i} {} x{}", of(l), Rc::strong_count(l)), l.px.as_ptr(), l.px.len()); } } }
         for (n, r) in &s.ren { if let Some(l) = &r.lv { add(&mut seen, "renderbuffer", format!("{n} {} samples {}", of(l), r.samples), l.px.as_ptr(), l.px.len()); } }
         for (n, b) in &s.buf { add(&mut seen, "buffer", format!("{n}"), b.d.as_ptr(), b.d.capacity()); }
         if let Some(p) = &c.pass { add(&mut seen, "recording", format!("context {h:x}"), p.vtx.as_ptr() as *const u8, p.vtx.capacity() * 4); }
@@ -305,6 +305,8 @@ pub fn into_tex(c: &mut Context, b: &Rc<Bmp>, n: u32, kind: usize) {
     c.dirty = true;
     if c.gpu.is_some() {
         // the app turns it, with the matrix of the SurfaceTexture
+        let to = c.known(n, kind);
+        if let Some(t) = c.s().tex.get_mut(&to) { t.hard = None; t.hard_rev = 0; t.img = None; }
         let level; let b = match &b.yuv { Some(f) if f.turn != 0 => { level = Rc::new(Bmp::video(f.turned(0))); &level } _ => b };
         let mut px = vec![0u32; (b.w * b.h) as usize];
         for (y, o) in px.chunks_exact_mut(b.w.max(1) as usize).enumerate() { b.line(y as i32, o); }
@@ -319,6 +321,8 @@ pub fn into_tex(c: &mut Context, b: &Rc<Bmp>, n: u32, kind: usize) {
         let p = std::array::from_fn(|k| { let (o, st) = f.plane(k); let h = (k > 0) as usize; unsafe { f.px.as_ptr().add(o + (ct >> h) * st + (cl >> h)) } });
         let st = std::array::from_fn(|k| f.plane(k).1);
         t.yuv = Some((Planes { p, st, k: Yuv::of(f).floats() }, cw as i32, ch as i32, Rc::new(b.clone())));
+        t.img = None;
+        t.hard = None;
         t.lv.clear();
         return;
     }
@@ -327,6 +331,27 @@ pub fn into_tex(c: &mut Context, b: &Rc<Bmp>, n: u32, kind: usize) {
     match &b.gl { Some(f) => f.paint([0, 0, b.w, b.h], l.px.as_mut_ptr(), l.row as isize, F::Rgba8), None => { let mut o = vec![0u32; b.w as usize]; for y in 0..b.h { b.line(y, &mut o); for (x, p) in o.iter().enumerate() { let o = l.at(x, y as usize, 0); l.px[o..o + 4].copy_from_slice(&p.to_le_bytes()); } } } }
     if kind == 4 { t.dim = Dim::Ext; }
     t.set(0, 0, Some(l));
+}
+/// Draw what is still waiting in the contexts, so that a picture read from them is whole.
+pub fn settle(vm: &mut Vm) { for c in egl(vm).ctxs.values_mut() { if c.pass.is_some() { c.flush(); } } }
+/// A HardwareBuffer as a texture: every texture that shows it looks at the same pixels, also when another context drew them.
+pub fn into_hard_tex(c: &mut Context, h: &Rc<super::hard::Hard>, n: u32, kind: usize) {
+    if n == 0 { return; }
+    h.pull();
+    if c.gpu.is_some() {
+        into_tex(c, &h.b, n, kind);
+        host::hard_bound(c, n, h);
+        return;
+    }
+    let common = h.common();
+    if c.being(n) { c.flush(); }
+    c.dirty = true;
+    let to = c.known(n, kind);
+    let t = c.s().tex.get_mut(&to).unwrap();
+    if kind == 4 { t.dim = Dim::Ext; }
+    t.join(common);
+    t.hard = Some(h.clone());
+    t.hard_rev = h.rev.get();
 }
 
 // ---- functions of GLES and GL10 in Java ----
