@@ -56,7 +56,7 @@ fn names(m: &Assets, dir: &str) -> std::collections::BTreeMap<String, bool> {
 }
 /// The files in a folder of the assets, for native code
 pub fn files_in(m: u64, dir: &str) -> Vec<String> { names(am(m as i64), dir).into_iter().filter(|x| x.1).map(|x| x.0).collect() }
-pub fn open_native(_vm: &mut Vm, m: u64, name: &str) -> Option<Asset> {
+pub fn open_native(vm: &mut Vm, m: u64, name: &str) -> Option<Asset> {
     let m = am(m as i64);
     let (i, mut x) = open_file(m, name)?;
     let z = &m.apks[i].zip;
@@ -156,10 +156,10 @@ fn open_xml(m: &Assets, cookie: i32, name: &str) -> Option<Xml> {
 fn pfd(vm: &mut Vm, m: &Assets, c: usize, name: &str, off: Ref) -> NRes {
     let Some(z) = m.apks.get(c).map(|a| &a.zip) else { return fnf(name) };
     let e = match z.entry(name) { Some(e) if e.method == 0 => e, Some(_) => return err("Ljava/io/FileNotFoundException;", format!("{name}: this file can not be opened as a file descriptor; it is probably compressed")), None => return fnf(name) };
-    vm.heap.w64(off, 8, z.offset(&e) as u64);
-    vm.heap.w64(off, 16, e.size as u64);
     let p = z.path.clone();
     let fd = match vm.ext.files.open(&p, 0, 0) { Ok(f) => f, Err(_) => return fnf(name) };
+    vm.heap.w64(off, 8, z.offset(&e) as u64);
+    vm.heap.w64(off, 16, e.size as u64);
     let f = crate::natives::io::new_fd(vm, fd);
     let k = vm.boot("Landroid/os/ParcelFileDescriptor;");
     let o = vm.heap.new_obj(k);
@@ -293,7 +293,7 @@ pub fn register(n: &mut Nats) {
     n.n("nativeOpenAsset", |vm, a| { let s = vm.str_get(a.r(2)); match open_file(am(a.j(0)), &format!("assets/{s}")) { Some(x) => Ok(crate::handle(x.1)), None => fnf(&s) } });
     n.n("nativeOpenNonAsset", |vm, a| { let s = vm.str_get(a.r(3)); let m = am(a.j(0)); let c = a.i(2); let r = if c > 0 { m.apks.get(c as usize - 1).and_then(|x| Asset::new(&x.zip, &s)) } else { open_file(m, &s).map(|x| x.1) }; match r { Some(x) => Ok(crate::handle(x)), None => fnf(&s) } });
     n.n("nativeOpenAssetFd", |vm, a| { let s = format!("assets/{}", vm.str_get(a.r(2))); let m = am(a.j(0)); match open_file(m, &s) { Some(x) => pfd(vm, m, x.0, &s, a.r(3)), None => fnf(&s) } });
-    n.n("nativeOpenNonAssetFd", |vm, a| { let s = vm.str_get(a.r(3)); let m = am(a.j(0)); let c = if a.i(2) > 0 { a.i(2) as usize - 1 } else { match open_file(m, &s) { Some(x) => x.0, None => return fnf(&s) } }; pfd(vm, m, c, &s, a.r(4)) });
+    n.n("nativeOpenNonAssetFd", |vm, a| { let s = vm.str_get(a.r(3)); let m = am(a.j(0)); let c = if a.i(2) > 0 { a.i(2) as usize - 1 } else { match open_file(m, &s) { Some(x) => x.0, None => { return fnf(&s); } } }; pfd(vm, m, c, &s, a.r(4)) });
     n.n("nativeOpenXmlAsset", |vm, a| { let s = vm.str_get(a.r(3)); match open_xml(am(a.j(0)), a.i(2), &s) { Some(x) => Ok(crate::handle(Rc::new(x))), None => fnf(&s) } });
     n.n("nativeAssetDestroy", |_, a| { free::<Asset>(a.j(0)); Ok(0) });
     n.n("nativeAssetReadChar", |_, a| { let mut b = [0]; Ok(if asset(a.j(0)).read(&mut b) == 1 { b[0] as u64 } else { u32::MAX as u64 }) });

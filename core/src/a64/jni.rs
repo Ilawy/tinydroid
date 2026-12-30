@@ -540,7 +540,23 @@ fn begin_of(vm: &mut Vm, path: &str) -> u64 {
         }
         None => (path, None),
     };
-    vm.proc().maps.iter().filter(|m| m.2 == file && off.map_or(true, |o| m.3 == o)).map(|m| m.0).min().unwrap_or(0)
+    let exact = vm.proc().maps.iter().filter(|m| m.2 == file && off.map_or(true, |o| m.3 == o)).map(|m| m.0).min();
+    if let Some(b) = exact { return b; }
+    // A library loaded by its soname, such as Chrome's monochrome_64: it is already
+    // mapped from an APK, so find that mapping by its file name.
+    if path.contains("!/") { return 0; }
+    let tail = format!("/{path}");
+    let inside = format!("!/lib/arm64-v8a/{path}");
+    let found = vm.proc().maps.iter().filter(|m| (m.2.ends_with(&tail) || m.2.ends_with(&inside)) && r32(m.0) == 0x464c_457f).map(|m| m.0).min();
+    if let Some(b) = found { return b; }
+    // Chromium's linker maps a library straight out of an APK and then dlopens it by
+    // its soname: the mapping is named after the APK, so look at its ELF DT_SONAME.
+    let soname = |b: u64| -> bool {
+        if r32(b) != 0x464c_457f { return false; }
+        let Some(strs) = dynamic(b).find(|x| x.0 == 5).map(|x| x.1) else { return false; };
+        dynamic(b).any(|(t, v)| t == 14 && unsafe { cstr(b + strs + v) } == path)
+    };
+    vm.proc().maps.iter().filter(|m| soname(m.0)).map(|m| m.0).min().unwrap_or(0)
 }
 fn lookup_dl(vm: &mut Vm) -> Option<(u64, u64)> {
     let b = vm.proc().maps.iter().filter(|m| m.2.ends_with("/libdl.so")).map(|m| m.0).min()?;

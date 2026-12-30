@@ -8,6 +8,10 @@ pub mod link;
 pub mod one;
 pub mod page;
 pub mod sock;
+#[cfg(target_os = "linux")]
+pub mod window;
+#[cfg(target_os = "linux")]
+pub mod sound;
 use std::os::fd::AsRawFd;
 
 /// The program's own code and that of the C library: what starting up has mapped goes, what is used comes back.
