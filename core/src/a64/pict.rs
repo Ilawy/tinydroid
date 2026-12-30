@@ -48,9 +48,10 @@ pub fn functions(r: &mut dyn Table) {
         Ok(0)
     });
     // buffer, usage, fence, the part that matters, address; the longer one also says how many bytes a pixel and a line have
-    r.f("AHardwareBuffer_lock", |_, c| { put64(x!(c, 4), at(x!(c, 0)).bits().0 as u64); Ok(0) });
-    r.f("AHardwareBuffer_lockAndGetInfo", |_, c| { let (p, bpp, row) = at(x!(c, 0)).bits(); put64(x!(c, 4), p as u64); put(x!(c, 5), bpp as u32); put(x!(c, 6), row as u32); Ok(0) });
-    r.f("AHardwareBuffer_lockPlanes", |_, c| {
+    r.f("AHardwareBuffer_lock", |vm, c| { crate::fw::gl::settle(vm); put64(x!(c, 4), at(x!(c, 0)).bits().0 as u64); Ok(0) });
+    r.f("AHardwareBuffer_lockAndGetInfo", |vm, c| { crate::fw::gl::settle(vm); let (p, bpp, row) = at(x!(c, 0)).bits(); put64(x!(c, 4), p as u64); put(x!(c, 5), bpp as u32); put(x!(c, 6), row as u32); Ok(0) });
+    r.f("AHardwareBuffer_lockPlanes", |vm, c| {
+        crate::fw::gl::settle(vm);
         let (b, o) = (at(x!(c, 0)), x!(c, 4));
         let l: Vec<(u64, usize, usize)> = match &b.b.yuv {
             Some(f) if b.fmt == YUV => (0..3).map(|k| { let s = (k > 0) as usize; let (a, st) = f.plane(k); (unsafe { f.px.as_ptr().add(a + (f.crop[1] >> s) * st + (f.crop[0] >> s)) } as u64, 1, st) }).collect(),
@@ -61,7 +62,7 @@ pub fn functions(r: &mut dyn Table) {
         Ok(0)
     });
     // whoever holds a picture that was written has to see that
-    r.f("AHardwareBuffer_unlock", |_, c| { at(x!(c, 0)).b.dirty(); put(x!(c, 1), u32::MAX); Ok(0) });
+    r.f("AHardwareBuffer_unlock", |_, c| { let h = at(x!(c, 0)); h.b.dirty(); h.rev.set(h.rev.get().wrapping_add(1)); h.gpu.borrow_mut().take(); h.push(); put(x!(c, 1), u32::MAX); Ok(0) });
     for n in ["AHardwareBuffer_sendHandleToUnixSocket", "AHardwareBuffer_recvHandleFromUnixSocket"] { r.f(n, |_, _| no(38)); }
     r.f("AHardwareBuffer_fromHardwareBuffer", |vm, c| { let o = deref(vm, c, x!(c, 1)); Ok(hard(vm, o).map_or(0, |h| Rc::as_ptr(h) as u64)) });
     r.f("ANativeWindow_toSurface", |vm, c| { if x!(c, 1) == 0 { return Ok(0); } let k = ready(vm, "Landroid/view/Surface;")?; let h = crate::handle(super::ndk::window_surface(x!(c, 1))); make(vm, k, "(J)V", &[h as u32, (h >> 32) as u32]) });

@@ -81,6 +81,51 @@ int Java_id_tinydroid_suite_Pembaca_asli(void **env, void *cls, void *hard, void
     return 0;
 }
 
+/** A picture in a HardwareBuffer, drawn into by one texture and read from another, in the same and in a context that shares nothing. There is a context; 0, or the line that is wrong. */
+int Java_id_tinydroid_suite_Pembaca_images(void **env, void *cls) {
+    void *a = dlopen("libandroid.so", 2), *e = dlopen("libEGL.so", 2), *g = dlopen("libGLESv2.so", 2);
+    F(int, a, AHardwareBuffer_allocate, const desc *, void **); F(int, a, AHardwareBuffer_unlock, void *, int *);
+    F(void, a, AHardwareBuffer_release, void *); F(int, a, AHardwareBuffer_lockAndGetInfo, void *, u64, int, const void *, void **, int *, int *);
+    F(void *, e, eglGetProcAddress, const char *); F(void *, e, eglGetCurrentDisplay); F(void *, e, eglGetCurrentSurface, int); F(void *, e, eglGetCurrentContext);
+    F(u32, e, eglMakeCurrent, void *, void *, void *, void *); F(void *, e, eglCreateContext, void *, void *, void *, const int *); F(u32, e, eglDestroyContext, void *, void *);
+    F(void, g, glGenTextures, int, u32 *); F(void, g, glBindTexture, u32, u32); F(void, g, glGenFramebuffers, int, u32 *); F(void, g, glBindFramebuffer, u32, u32);
+    F(void, g, glFramebufferTexture2D, u32, u32, u32, u32, int); F(void, g, glReadPixels, int, int, int, int, u32, u32, void *); F(u32, g, glGetError); F(u32, g, glCheckFramebufferStatus, u32);
+    F(void, g, glClearColor, float, float, float, float); F(void, g, glClear, u32); F(void, g, glViewport, int, int, int, int); F(void, g, glFinish);
+    void *(*client)(const void *) = eglGetProcAddress("eglGetNativeClientBufferANDROID"), *(*make)(void *, void *, u32, void *, const int *) = eglGetProcAddress("eglCreateImageKHR");
+    void (*target)(u32, void *) = eglGetProcAddress("glEGLImageTargetTexture2DOES"); int (*gone)(void *, void *) = eglGetProcAddress("eglDestroyImageKHR"); OK(client && make && target && gone);
+    void *d = eglGetCurrentDisplay(), *s = eglGetCurrentSurface(0x3059), *one = eglGetCurrentContext(); OK(d && s && one);
+    desc n = { 4, 2, 1, 1, 0x333 }; void *hb = 0; OK(AHardwareBuffer_allocate(&n, &hb) == 0 && hb);
+    void *cb = client(hb); void *img = make(d, one, 0x3140, cb, 0); OK(cb && img);
+    u32 a1 = 0, a2 = 0, fb = 0, c = 0; glGenTextures(1, &a1); glBindTexture(0x0de1, a1); target(0x0de1, img); OK(glGetError() == 0);
+    glGenFramebuffers(1, &fb); glBindFramebuffer(0x8d40, fb); glFramebufferTexture2D(0x8d40, 0x8ce0, 0x0de1, a1, 0); OK(glCheckFramebufferStatus(0x8d40) == 0x8cd5);
+    glViewport(0, 0, 4, 2); glClearColor(0, 1, 0, 1); glClear(0x4000); glFinish();
+    // another texture, in the same context, sees what was drawn into the first one
+    glGenTextures(1, &a2); glBindTexture(0x0de1, a2); target(0x0de1, img); glFramebufferTexture2D(0x8d40, 0x8ce0, 0x0de1, a2, 0); OK(glCheckFramebufferStatus(0x8d40) == 0x8cd5);
+    glReadPixels(1, 1, 1, 1, 0x1908, 0x1401, &c); OK(c == 0xff00ff00); OK(glGetError() == 0);
+    // and so does the bitmap that native code locks
+    u32 *p = 0; int bpp = 0, row = 0; OK(AHardwareBuffer_lockAndGetInfo(hb, 0x33, -1, 0, (void **)&p, &bpp, &row) == 0 && p && bpp == 4 && row >= 16);
+    OK(p[0] == 0xff00ff00 && p[row / 4 + 2] == 0xff00ff00);
+    // what is written into the bitmap is seen in the textures
+    p[0] = 0xff0000ff; OK(AHardwareBuffer_unlock(hb, 0) == 0); glFinish();
+    glReadPixels(0, 0, 1, 1, 0x1908, 0x1401, &c); OK(c == 0xff0000ff);
+    // and in a context that shares nothing with the first one
+    static const int want[] = { 0x3098, 2, 0x3038 }; void *two = eglCreateContext(d, 0, 0, want); OK(two != 0);
+    glBindFramebuffer(0x8d40, 0);
+    OK(eglMakeCurrent(d, s, s, two));
+    u32 b1 = 0; glGenTextures(1, &b1); glBindTexture(0x0de1, b1); target(0x0de1, img); glGenFramebuffers(1, &fb); glBindFramebuffer(0x8d40, fb); glFramebufferTexture2D(0x8d40, 0x8ce0, 0x0de1, b1, 0);
+    glReadPixels(0, 0, 1, 1, 0x1908, 0x1401, &c); OK(c == 0xff0000ff);
+    glClearColor(0, 0, 1, 1); glClear(0x4000); glFinish();
+    glBindFramebuffer(0x8d40, 0); OK(eglMakeCurrent(d, s, s, one));
+    glBindFramebuffer(0x8d40, fb); glFramebufferTexture2D(0x8d40, 0x8ce0, 0x0de1, a2, 0); glReadPixels(2, 1, 1, 1, 0x1908, 0x1401, &c); OK(c == 0xffff0000);
+    glBindFramebuffer(0x8d40, 0);
+    OK(eglDestroyContext(d, two)); glFinish(); OK(gone(d, img)); AHardwareBuffer_release(hb); OK(glGetError() == 0);
+    // a fence that others can wait for has a file descriptor, and it is ready already
+    void *(*sync)(void *, u32, const int *) = eglGetProcAddress("eglCreateSyncKHR");
+    int (*dup)(void *, void *) = eglGetProcAddress("eglDupNativeFenceFDANDROID");
+    if (sync && dup) { void *s = sync(d, 0x30f4, 0); OK(s); int fd = dup(d, s); OK(fd > 2); close(fd); }
+    return 0;
+}
+
 /** A decoder of an app's own: `n` pictures of w x h into a window, each brighter by 20 than the one before, in the format YV12, NV21 or P010; U is 90, V is 200, and the first line darker. 0, or the line that is wrong. */
 int Java_id_tinydroid_suite_Pembaca_video(void **env, void *cls, void *surface, int w, int h, int n, int format) {
     void *a = dlopen("libandroid.so", 2), *l = dlopen("libnativewindow.so", 2);

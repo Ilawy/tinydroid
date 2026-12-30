@@ -7,6 +7,7 @@
 //! Contexts share what the application wants them to share. OpenGL ES 1 stays with our own renderer.
 use super::api::{self, constant, r32, w32, A};
 use super::*;
+use crate::fw::hard::Hard;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, CStr, CString};
 use std::rc::Weak;
@@ -79,7 +80,7 @@ macro_rules! own { ($($n:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)*) => {
     #[allow(non_snake_case, clippy::too_many_arguments)] impl Card { $(fn $n(&self, $($a: $t),*) $(-> $r)? { unsafe { std::mem::transmute::<usize, unsafe extern "system" fn($($t),*) $(-> $r)?>(self.o.$n)($($a),*) } })* }
 } }
 own! {
-    glGetError() -> u32; glGetString(e: u32) -> *const c_char; glGetStringi(e: u32, i: u32) -> *const c_char; glGetIntegerv(e: u32, p: *mut i32); glEnable(e: u32); glDisable(e: u32); glFlush();
+    glGetError() -> u32; glGetString(e: u32) -> *const c_char; glGetStringi(e: u32, i: u32) -> *const c_char; glGetIntegerv(e: u32, p: *mut i32); glEnable(e: u32); glDisable(e: u32); glFlush(); glFinish();
     glGenFramebuffers(n: i32, p: *mut u32); glDeleteFramebuffers(n: i32, p: *const u32); glBindFramebuffer(t: u32, n: u32); glFramebufferRenderbuffer(t: u32, a: u32, k: u32, n: u32); glCheckFramebufferStatus(t: u32) -> u32; glFramebufferTexture2D(t: u32, a: u32, k: u32, n: u32, l: i32);
     glGenRenderbuffers(n: i32, p: *mut u32); glDeleteRenderbuffers(n: i32, p: *const u32); glBindRenderbuffer(t: u32, n: u32); glRenderbufferStorage(t: u32, f: u32, w: i32, h: i32);
     glDrawBuffers(n: i32, p: *const u32); glReadBuffer(e: u32); glInvalidateFramebuffer(t: u32, n: i32, p: *const u32);
@@ -198,7 +199,7 @@ const S3TC: &[(&str, &[i32])] = &[("GL_EXT_texture_compression_s3tc", &[0x83f0, 
 const MANY: usize = 256;
 /// Contexts with the same objects. Each of them says which buffer pixels are read into at the moment.
 #[derive(Default)]
-pub struct Group { ctxs: RefCell<Vec<(u64, Rc<Cell<u32>>)>>, /* a context of our own, and its framebuffer object: nobody else's settings are in the way */ own: Cell<(u64, u32)>, /* frames go to the window by themselves */ direct: Cell<bool>, /* memory for frames: name, size, format */ spare: RefCell<Vec<(u32, i32, i32, u32)>>, /* buffers for finished frames, and their size */ pool: RefCell<Vec<(u32, usize)>>, shots: RefCell<Vec<Weak<Shot>>>, /* textures of videos */ ext: RefCell<std::collections::HashSet<u32>>, /* shaders that look at videos: their text, what they call them */ sh: RefCell<HashMap<u32, (String, Vec<String>)>>, /* the same for programs: name and place */ pr: RefCell<HashMap<u32, Vec<(String, i32)>>>, /* one texture that stands for another one */ same: RefCell<HashMap<u32, u32>>, /* what lies above the picture in the window */ over: RefCell<Over> }
+pub(crate) struct Group { ctxs: RefCell<Vec<(u64, Rc<Cell<u32>>)>>, /* a context of our own, and its framebuffer object: nobody else's settings are in the way */ own: Cell<(u64, u32)>, /* frames go to the window by themselves */ direct: Cell<bool>, /* memory for frames: name, size, format */ spare: RefCell<Vec<(u32, i32, i32, u32)>>, /* buffers for finished frames, and their size */ pool: RefCell<Vec<(u32, usize)>>, shots: RefCell<Vec<Weak<Shot>>>, /* textures of videos */ ext: RefCell<std::collections::HashSet<u32>>, /* shaders that look at videos: their text, what they call them */ sh: RefCell<HashMap<u32, (String, Vec<String>)>>, /* the same for programs: name and place */ pr: RefCell<HashMap<u32, Vec<(String, i32)>>>, /* one texture that stands for another one */ same: RefCell<HashMap<u32, u32>>, /* what lies above the picture in the window */ over: RefCell<Over> }
 impl Group {
     /// Some context of these has to be the current one, no matter which. The buffer that is bound in it for reading
     /// Our own context is the current one; its framebuffer object
@@ -489,15 +490,21 @@ pub fn upload(c: &mut Context, f: impl FnOnce(&mut Context)) {
     d.glPixelStorei(0x0cf5, 4);
     d.plain(false, &s, b, true);
 }
-/// The texture that is bound becomes the same as another one (images of EGL).
-pub fn same(c: &mut Context, target: u32, n: u32) {
+/// A texture that an image of EGL is made of
+#[derive(Clone)]
+pub struct Of(Rc<Group>, u32);
+pub fn image(c: &Context, n: u32) -> Of { Of(c.gpu.as_ref().unwrap().g.clone(), n) }
+/// The texture that is bound becomes the same as the one of the image. False: that one belongs to contexts which have nothing in common with this one, and there is no way to it.
+pub fn same(c: &mut Context, target: u32, Of(of, n): &Of) -> bool {
+    if !c.gpu.as_ref().is_some_and(|g| Rc::ptr_eq(&g.g, of)) { return false; }
     let (k, u) = ((target == 0x8d65) as usize, c.unit);
     let t = unit(c, u)[k];
-    if t == 0 { return; }
-    { let g = c.gpu.as_ref().unwrap(); let from = g.g.same.borrow().get(&n).copied().unwrap_or(n); g.g.same.borrow_mut().insert(t, from); }
+    if t == 0 { return true; }
+    { let g = c.gpu.as_ref().unwrap(); let from = g.g.same.borrow().get(n).copied().unwrap_or(*n); g.g.same.borrow_mut().insert(t, from); }
     let d = card();
     d.now(c.gpu.as_ref().unwrap().h);
     if k == 0 { d.glBindTexture(0x0de1, truth(c, t)); }
+    true
 }
 /// The name of the texture that is bound, one for videos or a plain one
 pub fn bound(c: &mut Context, video: bool) -> u32 { let u = c.unit; unit(c, u)[video as usize] }
@@ -505,6 +512,100 @@ pub fn bound(c: &mut Context, video: bool) -> u32 { let u = c.unit; unit(c, u)[v
 fn unit(c: &mut Context, u: usize) -> &mut [u32; 2] { &mut c.gpu.as_mut().unwrap().tex[u] }
 /// The texture of the driver for a name of the application
 fn truth(c: &Context, n: u32) -> u32 { let s = c.gpu.as_ref().unwrap().g.same.borrow(); if s.is_empty() { n } else { s.get(&n).copied().unwrap_or(n) } }
+
+// ---- pictures in HardwareBuffers ----
+/// A texture on the graphics card that holds the newest pixels of a HardwareBuffer.
+#[derive(Clone)]
+pub(crate) struct HardGpu { pub(crate) g: Weak<Group>, pub(crate) name: u32, pub(crate) ctx: u64 }
+fn tex_hard(c: &Context, n: u32) -> Option<Rc<Hard>> { c.s().tex.get(&n).and_then(|t| t.hard.clone()) }
+/// Read the pixels of the texture that owns a HardwareBuffer, with its own context so that nothing of the caller is changed.
+pub fn hard_read(h: &Hard) -> Option<Vec<u8>> {
+    let owner = h.gpu.borrow().clone()?;
+    let g = owner.g.upgrade()?;
+    let d = card();
+    let prev = d.cur;
+    if g.ctxs.borrow().iter().any(|c| c.0 == owner.ctx) { d.now(owner.ctx); d.glFinish(); }
+    let Some(f) = g.ours() else { if prev != u64::MAX { d.now(prev); } else { d.cur = u64::MAX; } return None };
+    while d.glGetError() != 0 {}
+    let (w, ht) = (h.b.w.max(1), h.b.h.max(1));
+    let mut buf = vec![0u8; w as usize * ht as usize * 4];
+    d.glBindFramebuffer(0x8ca8, f);
+    d.glFramebufferTexture2D(0x8ca8, 0x8ce0, 0x0de1, owner.name, 0);
+    d.glPixelStorei(0x0d05, 1); d.glPixelStorei(0x0d02, 0); d.glPixelStorei(0x0d04, 0); d.glPixelStorei(0x0d03, 0);
+    d.glReadPixels(0, 0, w, ht, 0x1908, 0x1401, buf.as_mut_ptr());
+    let ok = d.glGetError() == 0;
+    d.glBindFramebuffer(0x8ca8, 0);
+    if prev != u64::MAX { d.now(prev); } else { d.cur = u64::MAX; }
+    ok.then_some(buf)
+}
+/// Put pixels into a texture of a group, in its own context.
+fn hard_upload(g: &Rc<Group>, name: u32, w: i32, ht: i32, px: &[u8]) -> bool {
+    let d = card();
+    let prev = d.cur;
+    let Some(_) = g.ours() else { if prev != u64::MAX { d.now(prev); } else { d.cur = u64::MAX; } return false };
+    while d.glGetError() != 0 {}
+    d.glBindTexture(0x0de1, name);
+    d.glPixelStorei(0x0cf5, 1); d.glPixelStorei(0x0cf2, 0); d.glPixelStorei(0x806e, 0); d.glPixelStorei(0x0cf4, 0); d.glPixelStorei(0x0cf3, 0); d.glPixelStorei(0x806d, 0);
+    d.glTexImage2D(0x0de1, 0, 0x8058, w, ht, 0, 0x1908, 0x1401, px.as_ptr());
+    d.glFinish();
+    let ok = d.glGetError() == 0;
+    if prev != u64::MAX { d.now(prev); } else { d.cur = u64::MAX; }
+    ok
+}
+/// The texture shows the newest pixels of the HardwareBuffer, wherever they were drawn last.
+pub fn hard_sync(c: &mut Context, n: u32) {
+    let Some(h) = tex_hard(c, n) else { return };
+    let rev = h.rev.get();
+    let have = c.s().tex.get(&n).map_or(0, |t| t.hard_rev);
+    if have == rev { return; }
+    let g = c.gpu.as_ref().unwrap().g.clone();
+    let ctx = c.gpu.as_ref().unwrap().h;
+    let owner = h.gpu.borrow().clone();
+    let px = if owner.is_some() { hard_read(&h).unwrap_or_else(|| h.rgba()) } else { h.rgba() };
+    let (w, ht) = (h.b.w.max(1), h.b.h.max(1));
+    if hard_upload(&g, n, w, ht, &px) {
+        if let Some(t) = c.s().tex.get_mut(&n) { t.hard = Some(h.clone()); t.hard_rev = rev; }
+        *h.gpu.borrow_mut() = Some(HardGpu { g: Rc::downgrade(&g), name: n, ctx });
+    }
+}
+/// Something was drawn into a texture of a HardwareBuffer: it is the newest picture now.
+pub fn hard_written(c: &Context, n: u32) {
+    let Some(h) = tex_hard(c, n) else { return };
+    let g = c.gpu.as_ref().unwrap().g.clone();
+    let ctx = c.gpu.as_ref().unwrap().h;
+    let rev = h.rev.get().wrapping_add(1);
+    h.rev.set(rev);
+    *h.gpu.borrow_mut() = Some(HardGpu { g: Rc::downgrade(&g), name: n, ctx });
+    if let Some(t) = c.s().tex.get_mut(&n) { t.hard_rev = rev; }
+}
+/// A texture was just made from a HardwareBuffer.
+pub fn hard_bound(c: &Context, n: u32, h: &Rc<Hard>) {
+    let g = c.gpu.as_ref().unwrap().g.clone();
+    let ctx = c.gpu.as_ref().unwrap().h;
+    if let Some(t) = c.s().tex.get_mut(&n) { t.hard = Some(h.clone()); t.hard_rev = h.rev.get(); }
+    *h.gpu.borrow_mut() = Some(HardGpu { g: Rc::downgrade(&g), name: n, ctx });
+}
+/// Textures that a framebuffer object draws into or reads from, and that belong to HardwareBuffers.
+fn hard_attachments(c: &Context, id: u32) -> Vec<u32> {
+    if id == 0 { return vec![]; }
+    let Some(f) = c.fbos.get(&id) else { return vec![] };
+    let mut v = vec![];
+    for a in f.col.iter().chain([&f.z, &f.st]) { if let Att::Tex(n, ..) = a { if c.s().tex.get(n).is_some_and(|t| t.hard.is_some()) { v.push(*n); } } }
+    v.sort_unstable(); v.dedup(); v
+}
+fn hard_sync_bound(c: &mut Context) {
+    let mut v: Vec<u32> = { let g = c.gpu.as_ref().unwrap(); g.tex.iter().flatten().copied().filter(|n| *n != 0 && c.s().tex.get(n).is_some_and(|t| t.hard.is_some())).collect() };
+    v.sort_unstable(); v.dedup();
+    for n in v { hard_sync(c, n); }
+}
+/// The texture is about to get a different picture: keep what the HardwareBuffer showed until now.
+fn hard_detach(c: &Context, n: u32) {
+    let Some(h) = tex_hard(c, n) else { return };
+    let g = c.gpu.as_ref().unwrap().g.clone();
+    let same = h.gpu.borrow().as_ref().is_some_and(|o| o.name == n && o.g.upgrade().is_some_and(|og| Rc::ptr_eq(&og, &g)));
+    if same { if let Some(px) = hard_read(&h) { h.put_rgba(&px); } *h.gpu.borrow_mut() = None; }
+    if let Some(t) = c.s().tex.get_mut(&n) { t.hard = None; t.hard_rev = 0; }
+}
 
 // ---- calls ----
 /// Hand a call to the driver.
@@ -557,20 +658,84 @@ fn drawn(c: &mut Context, a: &A) -> u64 {
     c.draws += 1;
     // to see what everything but drawing takes: TINYDROID_GL=nodraw
     if env().4 { return 0; }
-    if !c.gpu.as_ref().unwrap().video { return pass(c, a); }
-    let d = card();
-    let l: Vec<usize> = c.gpu.as_ref().unwrap().g.pr.borrow().get(&c.prog).map_or(vec![], |l| l.iter().map(|(_, l)| { let mut u = 0; d.glGetUniformiv(c.prog, *l, &mut u); u.clamp(0, MANY as i32 - 1) as usize }).collect());
-    for from in [1, 0] {
-        if from == 0 { pass(c, a); }
-        for u in &l { let n = unit(c, *u)[from]; d.glActiveTexture(0x84c0 + *u as u32); d.glBindTexture(0x0de1, truth(c, n)); }
-    }
-    d.glActiveTexture(0x84c0 + c.unit as u32);
-    0
+    hard_sync_bound(c);
+    let targets = hard_attachments(c, c.fd);
+    for n in &targets { hard_sync(c, *n); }
+    let r = if !c.gpu.as_ref().unwrap().video { pass(c, a) } else {
+        let d = card();
+        let l: Vec<usize> = c.gpu.as_ref().unwrap().g.pr.borrow().get(&c.prog).map_or(vec![], |l| l.iter().map(|(_, l)| { let mut u = 0; d.glGetUniformiv(c.prog, *l, &mut u); u.clamp(0, MANY as i32 - 1) as usize }).collect());
+        let mut r = 0;
+        for from in [1, 0] {
+            if from == 0 { r = pass(c, a); }
+            for u in &l { let n = unit(c, *u)[from]; d.glActiveTexture(0x84c0 + *u as u32); d.glBindTexture(0x0de1, truth(c, n)); }
+        }
+        d.glActiveTexture(0x84c0 + c.unit as u32);
+        r
+    };
+    for n in &targets { hard_written(c, *n); }
+    r
+}
+fn clear_own(c: &mut Context, a: &A) -> u64 {
+    let targets = hard_attachments(c, c.fd);
+    for n in &targets { hard_sync(c, *n); }
+    let r = pass(c, a);
+    for n in &targets { hard_written(c, *n); }
+    r
+}
+fn blit_own(c: &mut Context, a: &A) -> u64 {
+    let src = hard_attachments(c, c.fr);
+    let dst = hard_attachments(c, c.fd);
+    for n in src.iter().chain(&dst) { hard_sync(c, *n); }
+    let r = pass(c, a);
+    for n in &dst { hard_written(c, *n); }
+    r
+}
+fn tex_sub_own(c: &mut Context, a: &A) -> u64 {
+    let n = { let u = c.unit; c.gpu.as_ref().unwrap().tex[u][0] };
+    let hard = n != 0 && c.s().tex.get(&n).is_some_and(|t| t.hard.is_some());
+    if hard { hard_sync(c, n); }
+    let r = formats(c, a, 99, 6, 7);
+    if hard { hard_written(c, n); }
+    r
+}
+fn tex_image_own(c: &mut Context, a: &A, i: usize, f: usize, t: usize) -> u64 {
+    let n = { let u = c.unit; c.gpu.as_ref().unwrap().tex[u][0] };
+    if n != 0 && c.s().tex.get(&n).is_some_and(|t| t.hard.is_some()) { hard_detach(c, n); }
+    formats(c, a, i, f, t)
+}
+fn read_pixels_own(c: &mut Context, a: &A) -> u64 {
+    for n in hard_attachments(c, c.fr) { hard_sync(c, n); }
+    pass(c, a)
 }
 macro_rules! draws { ($($n:literal),*) => { [$(($n, |c: &mut Context, a: &A| drawn(c, a))),*] } }
 /// Only for framebuffer objects: "0" is not to be changed.
 fn object(c: &mut Context, a: &A) -> u64 { if (if a.u(0) == 0x8ca8 { c.fr } else { c.fd }) == 0 { return c.fail(INVALID_OPERATION); } pass(c, a) }
-macro_rules! objects { ($($n:literal),*) => { [$(($n, |c: &mut Context, a: &A| object(c, a))),*] } }
+/// What the framebuffer objects of the application point at, for HardwareBuffers among them.
+fn fb_set(c: &mut Context, target: u32, attachment: u32, att: Att) {
+    let ids = if target == 0x8d40 { vec![c.fd, c.fr] } else if target == 0x8ca8 { vec![c.fd] } else if target == 0x8ca9 { vec![c.fr] } else { vec![] };
+    for id in ids { if id == 0 { continue; } let f = c.fbos.entry(id).or_default(); match attachment { 0x8ce0..=0x8ce7 => f.col[(attachment - 0x8ce0) as usize] = att, 0x8d00 => f.z = att, 0x8d20 => f.st = att, 0x821a => { f.z = att; f.st = att; }, _ => {} } }
+}
+fn fb_texture2d(c: &mut Context, a: &A) -> u64 {
+    let (t, face) = (a.u(3), if a.u(2) >= 0x8515 && a.u(2) <= 0x851a { a.u(2) - 0x8515 } else { 0 });
+    let att = if t == 0 { Att::None } else { Att::Tex(t, a.u(4), face) };
+    let (target, attachment) = (a.u(0), a.u(1));
+    fb_set(c, target, attachment, att);
+    object(c, a)
+}
+fn fb_texture_layer(c: &mut Context, a: &A) -> u64 {
+    let t = a.u(2);
+    let att = if t == 0 { Att::None } else { Att::Tex(t, a.u(3), a.u(4)) };
+    let (target, attachment) = (a.u(0), a.u(1));
+    fb_set(c, target, attachment, att);
+    object(c, a)
+}
+fn fb_renderbuffer(c: &mut Context, a: &A) -> u64 {
+    let t = a.u(3);
+    let att = if t == 0 { Att::None } else { Att::Render(t) };
+    let (target, attachment) = (a.u(0), a.u(1));
+    fb_set(c, target, attachment, att);
+    object(c, a)
+}
 
 /// Formats as this driver wants them: how it is kept, how it comes, what kind of numbers
 fn format(internal: u32, f: u32, t: u32) -> (u32, u32, u32) {
@@ -688,11 +853,12 @@ fn lose(c: &mut Context, a: &A) -> u64 {
 type Named = (&'static str, api::Fun);
 static KINDS: &[Named] = &kinds!["glTexParameterf", "glTexParameteri", "glTexParameterfv", "glTexParameteriv", "glGetTexParameteriv", "glGetTexParameterfv", "glGenerateMipmap", "glGetTexLevelParameteriv", "glGetTexLevelParameterfv", "glCopyTexSubImage2D"];
 static DRAWS_: &[Named] = &draws!["glDrawArrays", "glDrawElements", "glDrawRangeElements", "glDrawArraysInstanced", "glDrawElementsInstanced", "glDrawElementsBaseVertex", "glDrawRangeElementsBaseVertex", "glDrawElementsInstancedBaseVertex", "glMultiDrawArraysEXT", "glMultiDrawElementsEXT", "glDrawArraysIndirect", "glDrawElementsIndirect"];
-static OBJECTS: &[Named] = &objects!["glFramebufferTexture2D", "glFramebufferTexture2DMultisampleEXT", "glFramebufferTextureLayer", "glFramebufferRenderbuffer", "glFramebufferTexture", "glFramebufferParameteri"];
+static OBJECTS: &[Named] = &[("glFramebufferTexture2D", |c, a| fb_texture2d(c, a)), ("glFramebufferTexture2DMultisampleEXT", |c, a| fb_texture2d(c, a)), ("glFramebufferTextureLayer", |c, a| fb_texture_layer(c, a)), ("glFramebufferRenderbuffer", |c, a| fb_renderbuffer(c, a)), ("glFramebufferTexture", |c, a| object(c, a)), ("glFramebufferParameteri", |c, a| object(c, a))];
 static OWN: &[Named] = &[
     ("glGetError", |c, _| { let e = std::mem::take(&mut c.err); if e != 0 { e as u64 } else { card().glGetError() as u64 } }),
     ("glGetString", |c, a| string(c, a.u(0))), ("glGetStringi", |c, a| if a.u(0) == 0x1f03 { string(c, 1 << 16 | a.u(1)) } else { c.fail(INVALID_ENUM) }),
     ("glGetIntegerv", |c, a| ask(c, a, b'i')), ("glGetFloatv", |c, a| ask(c, a, b'f')), ("glGetBooleanv", |c, a| ask(c, a, b'z')), ("glGetInteger64v", |c, a| ask(c, a, b'l')),
+    ("glReadPixels", |c, a| read_pixels_own(c, a)),
     ("glPixelStorei", |c, a| { let v = a.n(1).max(0) as usize; match a.u(0) { 0x0d05 => c.pack.align = v, 0x0cf5 => c.unpack.align = v, 0x0cf2 => c.unpack.row = v, 0x806e => c.unpack.rows = v, 0x0cf4 => c.unpack.skip[0] = v, 0x0cf3 => c.unpack.skip[1] = v, 0x806d => c.unpack.skip[2] = v, 0x0d02 => c.pack.row = v, 0x0d04 => c.pack.skip[0] = v, 0x0d03 => c.pack.skip[1] = v, _ => {} } pass(c, a) }),
     ("glBindBuffer", |c, a| { match a.u(0) { 0x88eb => { c.packb = a.u(1); c.gpu.as_ref().unwrap().packb.set(a.u(1)); } 0x88ec => c.unpackb = a.u(1), _ => {} } pass(c, a) }),
     ("glDeleteBuffers", |c, a| { for n in names(a.p(1), a.n(0)) { if n != 0 && n == c.packb { c.packb = 0; c.gpu.as_ref().unwrap().packb.set(0); } if n == c.unpackb { c.unpackb = 0; } } pass(c, a) }),
@@ -700,20 +866,19 @@ static OWN: &[Named] = &[
     ("glActiveTexture", |c, a| { let k = a.u(0).wrapping_sub(0x84c0) as usize; if k >= MANY { return c.fail(INVALID_ENUM); } c.unit = k; pass(c, a) }),
     ("glBindTexture", |c, a| {
         let (t, n, u) = (a.u(0), a.u(1), c.unit);
-        let d = card();
         match t {
-            0x0de1 => { unit(c, u)[0] = n; d.glBindTexture(t, truth(c, n)); }
+            0x0de1 => { unit(c, u)[0] = n; card().glBindTexture(t, truth(c, n)); if n != 0 && c.s().tex.get(&n).is_some_and(|t| t.hard.is_some()) { hard_sync(c, n); } }
             // it stays out of the way until somebody draws
             0x8d65 => { unit(c, u)[1] = n; if n != 0 && !c.gpu.as_ref().unwrap().g.ext.borrow().contains(&n) { aside(c, |c| { video(c, n); 0 }); } }
-            _ => d.glBindTexture(t, truth(c, n)),
+            _ => card().glBindTexture(t, truth(c, n)),
         }
         0
     }),
-    ("glDeleteTextures", |c, a| { for n in names(a.p(1), a.n(0)) { if n == 0 { continue; } let g = c.gpu.as_mut().unwrap(); g.g.ext.borrow_mut().remove(&n); g.g.same.borrow_mut().remove(&n); for t in g.tex.iter_mut().flatten() { if *t == n { *t = 0; } } } pass(c, a) }),
-    ("glTexImage2D", |c, a| formats(c, a, 2, 6, 7)), ("glTexImage3D", |c, a| formats(c, a, 2, 7, 8)), ("glTexSubImage2D", |c, a| formats(c, a, 99, 6, 7)), ("glTexStorage2D", |c, a| formats(c, a, 2, 99, 99)), ("glTexStorage3D", |c, a| formats(c, a, 2, 99, 99)), ("glCopyTexImage2D", |c, a| formats(c, a, 2, 99, 99)),
+    ("glDeleteTextures", |c, a| { for n in names(a.p(1), a.n(0)) { if n == 0 { continue; } hard_detach(c, n); let g = c.gpu.as_mut().unwrap(); g.g.ext.borrow_mut().remove(&n); g.g.same.borrow_mut().remove(&n); for t in g.tex.iter_mut().flatten() { if *t == n { *t = 0; } } } pass(c, a) }),
+    ("glTexImage2D", |c, a| tex_image_own(c, a, 2, 6, 7)), ("glTexImage3D", |c, a| tex_image_own(c, a, 2, 7, 8)), ("glTexSubImage2D", |c, a| tex_sub_own(c, a)), ("glTexStorage2D", |c, a| formats(c, a, 2, 99, 99)), ("glTexStorage3D", |c, a| formats(c, a, 2, 99, 99)), ("glCopyTexImage2D", |c, a| formats(c, a, 2, 99, 99)),
     ("glCompressedTexImage2D", |c, a| if own_astc(a.u(2)) { astc(c, a, false, false) } else if (0x8b90..=0x8b99).contains(&a.u(2)) && c.unpackb == 0 { palette(c, a) } else { formats(c, a, 2, 99, 99) }), ("glCompressedTexImage3D", |c, a| if own_astc(a.u(2)) { astc(c, a, false, true) } else { formats(c, a, 2, 99, 99) }), ("glCompressedTexSubImage2D", |c, a| if own_astc(a.u(6)) { astc(c, a, true, false) } else { formats(c, a, 6, 99, 99) }), ("glCompressedTexSubImage3D", |c, a| if own_astc(a.u(8)) { astc(c, a, true, true) } else { pass(c, a) }),
-    ("glBindFramebuffer", |c, a| { let n = a.u(1); if a.u(0) != 0x8ca8 { c.fd = n; } if a.u(0) != 0x8ca9 { c.fr = n; } let z = c.gpu.as_ref().unwrap().zero; let d = card(); if n != 0 || z[0] == z[1] { d.glBindFramebuffer(a.u(0), if n == 0 { z[0] } else { n }); } else { real(c); } 0 }),
-    ("glDeleteFramebuffers", |c, a| { let mut hit = false; for n in names(a.p(1), a.n(0)) { if n == 0 { continue; } if c.fd == n { c.fd = 0; hit = true; } if c.fr == n { c.fr = 0; hit = true; } } pass(c, a); if hit { real(c); } 0 }),
+    ("glBindFramebuffer", |c, a| { let n = a.u(1); if a.u(0) != 0x8ca8 { c.fd = n; } if a.u(0) != 0x8ca9 { c.fr = n; } if n != 0 { c.fbos.entry(n).or_default(); } let z = c.gpu.as_ref().unwrap().zero; let d = card(); if n != 0 || z[0] == z[1] { d.glBindFramebuffer(a.u(0), if n == 0 { z[0] } else { n }); } else { real(c); } 0 }),
+    ("glDeleteFramebuffers", |c, a| { let mut hit = false; for n in names(a.p(1), a.n(0)) { if n == 0 { continue; } c.fbos.remove(&n); if c.fd == n { c.fd = 0; hit = true; } if c.fr == n { c.fr = 0; hit = true; } } pass(c, a); if hit { real(c); } 0 }),
     ("glCheckFramebufferStatus", |c, a| { let n = if a.u(0) == 0x8ca8 { c.fr } else { c.fd }; if n == 0 { return if c.draw.is_some() { 0x8cd5 } else { 0x8219 }; } pass(c, a) }),
     ("glGetFramebufferAttachmentParameteriv", |c, a| { let n = if a.u(0) == 0x8ca8 { c.fr } else { c.fd }; if n != 0 { return pass(c, a); } let Some(s) = c.draw.as_ref().map(surf) else { return c.fail(INVALID_OPERATION) }; let (z, st) = (a.u(1) == 0x1801, a.u(1) == 0x1802); w32(a.p(3), 0, match a.u(2) { 0x8cd0 => 0x8218, 0x8212..=0x8214 => if z || st { 0 } else { 8 }, 0x8215 => if !z && !st && s.f.alpha() { 8 } else { 0 }, 0x8216 => if z && s.z { 24 } else { 0 }, 0x8217 => if st && s.st { 8 } else { 0 }, 0x8210 => 0x2601, 0x8211 => 0x8c17, _ => 0 }); 0 }),
     ("glDrawBuffers", |c, a| { if c.fd != 0 { return pass(c, a); } let l: Vec<u32> = names(a.p(1), a.n(0)).into_iter().map(part).collect(); card().glDrawBuffers(l.len() as i32, l.as_ptr()); 0 }), ("glReadBuffer", |c, a| { card().glReadBuffer(if c.fr == 0 { part(a.u(0)) } else { a.u(0) }); 0 }),
@@ -756,5 +921,5 @@ static OWN: &[Named] = &[
     ("glDeleteShader", |c, a| pass(c, a)),
     ("glGetActiveUniform", |c, a| { let r = pass(c, a); if let Some(l) = c.gpu.as_ref().unwrap().g.pr.borrow().get(&a.u(0)) { if a.p(6) >= 4096 && a.n(2) > 0 { let n = unsafe { CStr::from_ptr(a.p(6) as usize as *const c_char) }.to_string_lossy(); if l.iter().any(|l| l.0 == n) { w32(a.p(5), 0, 0x8d66); } } } r }),
     ("glGetProgramiv", |c, a| { if matches!(a.u(1), 0x8741) { w32(a.p(2), 0, 0); return 0; } pass(c, a) }), ("glGetProgramBinary", |c, _| c.fail(INVALID_OPERATION)), ("glShaderBinary", |c, _| c.fail(INVALID_ENUM)), ("glProgramParameteri", |c, a| if a.u(1) == 0x8257 { 0 } else { pass(c, a) }),
-    ("glGetFixedv", |c, _| c.fail(INVALID_ENUM)), ("glClear", |c, a| pass(c, a)), ("glMaxShaderCompilerThreadsKHR", |_, _| 0),
+    ("glGetFixedv", |c, _| c.fail(INVALID_ENUM)), ("glClear", |c, a| clear_own(c, a)), ("glClearBufferfv", |c, a| clear_own(c, a)), ("glClearBufferiv", |c, a| clear_own(c, a)), ("glClearBufferuiv", |c, a| clear_own(c, a)), ("glClearBufferfi", |c, a| clear_own(c, a)), ("glBlitFramebuffer", |c, a| blit_own(c, a)), ("glMaxShaderCompilerThreadsKHR", |_, _| 0),
 ];
